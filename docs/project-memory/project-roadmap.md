@@ -27,9 +27,10 @@ P2 中以下能力已经合并到 main：
 
 ## 当前待办
 
-- [x] 统一本机与分发打包流程：`build_app.sh`/`package_app.sh` 生成并验证
-  standalone App/zip，`ship_app.sh` 负责替换 `/Applications` 并重启；本机不再
-  保留或启动项目根目录的 alias App。
+- [x] 统一正式版的本机安装与分发打包流程：`build_app.sh`/`package_app.sh` 生成并验证
+  standalone App/zip，用户明确授权发布后由 `ship_app.sh` 替换 `/Applications` 并重启。
+  日常开发使用 `bash run_dev_app.sh` 构建并启动 `build/dev/WhisperCppCmdDev.app`（alias 引用源码），
+  与正式版同时只跑一个；详见[开发与部署流程](project-dev-workflow.md)。
 
 ## 初版同事分发已完成
 

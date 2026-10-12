@@ -55,17 +55,50 @@ WhisperCppCmd 是一个本地优先的 macOS 菜单栏语音输入工具。
 
 默认测试包使用 ad hoc 签名，首次打开可能需要在“系统设置 → 隐私与安全性”中点击“仍要打开”。正式发布时可用 Apple Developer ID 签名并公证，见下方“签名和公证”。
 
-## 从源码构建
+## 开发与发布
 
-本机 standalone 打包并审核（会替换 `/Applications` 中的 App）：
+### 本地开发（默认）
+
+前提是已准备好项目 `.venv-arm64` 环境，包含 py2app 和运行依赖（见[Python 环境](docs/project-memory/project-python-env.md)）。启动脚本负责构建 App，不负责创建 Python 环境。在项目根目录运行：
+
+```bash
+bash run_dev_app.sh
+```
+
+脚本会先停止正在运行的正式版和旧 DEV，再重新构建并启动 DEV App。DEV 与正式版同一时间只运行一个；修改源码后重新运行此命令即可加载改动。裸 Python 启动方式 `run_dev.sh` 已下线。
+
+| 版本 | App 位置 | 启动方式 |
+| --- | --- | --- |
+| DEV 开发版 | `<项目目录>/build/dev/WhisperCppCmdDev.app` | 在项目根目录运行 `bash run_dev_app.sh` |
+| 正式版 | `/Applications/WhisperCppCmd.app` | 从“应用程序”文件夹打开已安装的 App |
+
+切回已经安装的正式版时，先退出 DEV，再从“应用程序”打开正式版，无需重新打包。
+
+DEV App 保存在项目目录，脚本不会把它安装到“应用程序”文件夹。它使用 py2app alias 模式，直接引用项目源码和 `.venv-arm64`，仅用于本机开发，不用于分发。构建产物不提交 Git；开发环境准备好后，无论首次构建还是清理产物后，运行上面的命令即可生成。
+
+要在 Finder 中找到 DEV App，可在项目根目录运行：
+
+```bash
+open -R build/dev/WhisperCppCmdDev.app
+```
+
+也可以在 Finder 按 `⌘⇧G`，输入 `<项目目录>/build/dev/` 的实际路径。
+
+DEV 与正式版使用不同的 App 身份，麦克风和辅助功能权限需要分别授权；两者默认共用 `~/Library/Application Support/WhisperCppCmd/` 中的配置、日志和历史。模型和历史的实际路径以配置中的路径为准。
+
+启动后等待 10–15 秒，再确认进程持续存活且本次启动的日志出现“应用已启动，进入事件循环”。具体位置和检查命令见[开发与部署流程](docs/project-memory/project-dev-workflow.md)与[重启后的验证](docs/project-memory/restart-verify-process.md)。
+
+### 正式发布（需要明确授权）
+
+只有明确准备发布或安装正式版时，才进行本机 standalone 打包与安装（会替换 `/Applications` 中的 App）：
 
 ```bash
 bash ship_app.sh
 ```
 
-本机流程不使用 alias App。`ship_app.sh` 会调用 `build_app.sh`/`package_app.sh` 生成 standalone 包，替换 `/Applications/WhisperCppCmd.app` 并启动。
+`ship_app.sh` 会调用 `build_app.sh`/`package_app.sh` 生成 standalone 包，替换 `/Applications/WhisperCppCmd.app` 并启动。日常开发、调试和功能试用使用上面的 DEV 入口；代码提交不会自动触发发布。
 
-只构建 standalone 分发包、不替换 `/Applications`：
+在发布模式下，只构建 standalone 分发包、不替换 `/Applications`：
 
 ```bash
 bash build_app.sh

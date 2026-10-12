@@ -1,6 +1,6 @@
 # WhisperCppCmd 项目记忆
 
-这是从 Claude Code 项目 memory 迁移到仓库的长期项目背景，最后整理于 2026-08-15。
+这是从 Claude Code 项目 memory 迁移到仓库的长期项目背景，初次整理于 2026-08-15；开发与部署说明于 2026-09-30 同步更新。
 
 ## 怎么使用
 
@@ -17,7 +17,7 @@
 - [开发与部署流程](project-dev-workflow.md)
 - [重启后的验证](restart-verify-process.md)
 
-开发/发布模式边界以 [开发与部署流程](project-dev-workflow.md) 为准：默认只运行 `run_dev.sh`；只有用户明确授权发布时才运行 `ship_app.sh`。
+开发/发布模式边界以 [开发与部署流程](project-dev-workflow.md) 为准：默认在项目根目录运行 `bash run_dev_app.sh`，构建并启动 `build/dev/WhisperCppCmdDev.app`，不会安装到“应用程序”；`run_dev.sh` 已下线。只有用户明确授权发布时才运行 `ship_app.sh`，替换 `/Applications/WhisperCppCmd.app`。
 
 ## 已验证的工程决策
 
