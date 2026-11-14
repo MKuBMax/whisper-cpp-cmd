@@ -38,7 +38,7 @@ open -R build/dev/WhisperCppCmdDev.app
 bash run_dev_app.sh
 ```
 
-脚本先通过 `scripts/single_instance.sh` 停掉正式版和旧 DEV，再重新构建并启动
+脚本先通过 `scripts/single_instance.sh` 停掉正式版和旧 DEV，再启动（构建输入变化时才重建；源码改动复用已有 alias 启动器以减少授权身份变化）
 `build/dev/WhisperCppCmdDev.app`。正式版与 DEV 同时只跑一个，日常开发统一使用此脚本管理切换与重启。
 
 切回已经安装的正式版时，先退出 DEV，再从“应用程序”打开 `/Applications/WhisperCppCmd.app`；无需重新构建或运行发布脚本。

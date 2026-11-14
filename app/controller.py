@@ -10,81 +10,16 @@ import time
 import logging
 import os
 import subprocess
-import ctypes
 from contextlib import contextmanager
 from datetime import datetime
 
 from pynput import keyboard
 import objc
 import AppKit
-from Foundation import NSObject, NSURL
+from Foundation import NSObject
 from PyObjCTools import AppHelper
 
-try:
-    import ApplicationServices
-except ImportError:  # pragma: no cover - macOS runtime dependency
-    ApplicationServices = None
-
-try:
-    import Quartz
-except ImportError:  # pragma: no cover - macOS runtime dependency
-    Quartz = None
-
-try:
-    # CGEventTap 的“输入监控”请求在不同 macOS 版本上的 UI 行为并不一致。
-    # IOHIDRequestAccess 是 Apple 为 HID 监听提供的请求入口；项目不依赖
-    # PyObjC 的 IOKit 包，因此直接加载系统框架，避免增加运行时依赖。
-    _IOKIT = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
-    _IOHID_CHECK_ACCESS = _IOKIT.IOHIDCheckAccess
-    _IOHID_CHECK_ACCESS.argtypes = [ctypes.c_uint32]
-    _IOHID_CHECK_ACCESS.restype = ctypes.c_uint32
-    _IOHID_REQUEST_ACCESS = _IOKIT.IOHIDRequestAccess
-    _IOHID_REQUEST_ACCESS.argtypes = [ctypes.c_uint32]
-    _IOHID_REQUEST_ACCESS.restype = ctypes.c_bool
-except (AttributeError, OSError):  # pragma: no cover - macOS runtime dependency
-    _IOKIT = None
-    _IOHID_CHECK_ACCESS = None
-    _IOHID_REQUEST_ACCESS = None
-
-_IOHID_REQUEST_TYPE_LISTEN_EVENT = 1
-_IOHID_ACCESS_TYPE_GRANTED = 0
-_INPUT_MONITORING_SETTINGS_URLS = (
-    # macOS 13+ 的 System Settings 扩展 URL。
-    "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ListenEvent",
-    # macOS 12 及更早版本，以及部分系统升级后的兼容 URL。
-    "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent",
-)
-_MICROPHONE_SETTINGS_URLS = (
-    "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Microphone",
-    "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
-)
-_ACCESSIBILITY_SETTINGS_URLS = (
-    "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility",
-    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-)
-
-# AVAudioApplication/AVAudioSession use four-character enum values on macOS.
-# Keep the numeric 2 fallback for older bindings that expose the enum as 0/1/2.
-_AUDIO_RECORD_PERMISSION_GRANTED = int.from_bytes(b"grnt", "big")
-_AUDIO_RECORD_PERMISSION_UNDETERMINED = int.from_bytes(b"undt", "big")
-
-# 本项目通过 Objective-C runtime 动态取得 AVFAudio 类，没有安装
-# pyobjc-framework-AVFAudio，因此 PyObjC 不会自带这个 block 的元数据。
-# requestRecordPermissionWithCompletionHandler: 的回调是 void (^)(BOOL)。
-_AUDIO_PERMISSION_REQUEST_METADATA = {
-    "arguments": {
-        2: {
-            "callable": {
-                "retval": {"type": b"v"},
-                "arguments": {
-                    0: {"type": b"^v"},
-                    1: {"type": b"Z"},
-                },
-            },
-        },
-    },
-}
-
+from app.permissions import PermissionManager, Quartz, _IOHID_REQUEST_ACCESS
 
 @contextmanager
 def _empty_pynput_keycode_context():
@@ -306,6 +241,7 @@ class VoiceInputApp:
         self.settings = Settings.load()
         self.audio_archive = AudioArchive()
         self._sysref = None
+        self._sysref_start_failed = False
         self._sysref_lock = threading.Lock()
         self._sysref_skip_segment = False
         self.pipeline: Pipeline = None
@@ -1084,22 +1020,18 @@ class VoiceInputApp:
     def truncate_menu_text(self, text: str, max_length: int = 28) -> str:
         return self._truncate_menu_text(text, max_length)
 
-    def _has_accessibility_permission(self, prompt: bool = False) -> bool:
-        if ApplicationServices is None:
-            self._logger.warning("macOS 辅助功能 API 不可用，无法确认权限")
-            return False
+    def _permissions(self):
+        manager = getattr(self, "_permission_manager", None)
+        if manager is None:
+            manager = PermissionManager(self.refresh_accessibility_permission_status)
+            self._permission_manager = manager
+        return manager
 
-        try:
-            if prompt and hasattr(ApplicationServices, "AXIsProcessTrustedWithOptions"):
-                return bool(
-                    ApplicationServices.AXIsProcessTrustedWithOptions(
-                        {ApplicationServices.kAXTrustedCheckOptionPrompt: True}
-                    )
-                )
-            return bool(ApplicationServices.AXIsProcessTrusted())
-        except Exception as e:
-            self._logger.warning("检查辅助功能权限失败：%s", e)
-            return False
+    def get_permission_details(self):
+        return self._permissions().refresh()
+
+    def _has_accessibility_permission(self, prompt=False):
+        return self._permissions()._has_accessibility_permission(prompt=prompt)
 
     def _set_accessibility_permission_status(self, trusted: bool):
         if self.status_bar is None:
@@ -1119,188 +1051,34 @@ class VoiceInputApp:
         else:
             AppHelper.callAfter(self.status_bar.setInputMonitoringPermission_, bool(trusted))
 
-    def _has_input_monitoring_permission(self, prompt: bool = False) -> bool:
-        """检查/请求单独的「输入监控」权限状态。
+    def _has_input_monitoring_permission(self, prompt=False):
+        return self._permissions()._has_input_monitoring_permission(prompt=prompt)
 
-        macOS 将后台监听键盘与辅助功能拆成两项隐私权限。当前 pynput 的
-        listen-only CGEventTap 在辅助功能已授权时可以工作，因此这里的输入
-        监控结果用于准确展示和引导用户，不作为监听器启动的硬门槛。
-        """
-        try:
-            if prompt:
-                # IOHIDRequestAccess 在部分 macOS/无 TTY 启动路径会同步等待
-                # 系统授权 UI，若在 NSRunLoop 启动前调用会把整个 App 卡住。
-                # 这里的“请求”统一交给调用方打开系统设置，保持主线程可用；
-                # 静默状态仍由 IOHIDCheckAccess/Quartz 查询。
-                return False
-            if not prompt and _IOHID_CHECK_ACCESS is not None:
-                return int(
-                    _IOHID_CHECK_ACCESS(_IOHID_REQUEST_TYPE_LISTEN_EVENT)
-                ) == _IOHID_ACCESS_TYPE_GRANTED
 
-            if Quartz is None:
-                self._logger.warning("Quartz 输入监控 API 不可用，无法确认权限")
-                return False
-            check = (
-                getattr(Quartz, "CGRequestListenEventAccess", None)
-                if prompt
-                else getattr(Quartz, "CGPreflightListenEventAccess", None)
-            )
-            if check is None:
-                self._logger.warning("当前 macOS 未提供输入监控权限 API")
-                return False
-            return bool(check())
-        except Exception as exc:
-            self._logger.warning("检查输入监控权限失败：%s", exc)
-            return False
+    def _has_microphone_permission(self):
+        return self._permissions()._has_microphone_permission()
 
-    def _audio_permission_class(self):
-        """返回可读取麦克风授权状态的 AVAudio 类。"""
-        for class_name in ("AVAudioApplication", "AVAudioSession"):
-            try:
-                audio_class = objc.lookUpClass(class_name)
-                shared = getattr(audio_class, "sharedInstance", None)
-                if shared is not None:
-                    return class_name, audio_class
-            except Exception:
-                continue
-        return None
+    def _request_microphone_permission(self):
+        return self._permissions()._request_microphone_permission()
 
-    def _audio_permission_object(self):
-        """返回可读取麦克风授权状态的 AVAudio 对象。"""
-        audio_info = self._audio_permission_class()
-        if audio_info is None:
-            return None
-        _, audio_class = audio_info
-        try:
-            return audio_class.sharedInstance()
-        except Exception:
-            return None
+    def _open_input_monitoring_settings(self):
+        return self._permissions()._open_input_monitoring_settings()
 
-    def _microphone_permission_value(self):
-        audio_object = self._audio_permission_object()
-        if audio_object is None:
-            self._logger.warning("AVAudio 权限 API 不可用，无法确认麦克风权限")
-            return None
-        try:
-            record_permission = getattr(audio_object, "recordPermission", None)
-            value = record_permission() if callable(record_permission) else record_permission
-            return int(value)
-        except Exception as exc:
-            self._logger.warning("检查麦克风权限失败：%s", exc)
-            return None
+    def _open_microphone_settings(self):
+        return self._permissions()._open_microphone_settings()
 
-    def _has_microphone_permission(self) -> bool:
-        """静默检查当前 App 的麦克风权限。"""
-        value = self._microphone_permission_value()
-        return value in {_AUDIO_RECORD_PERMISSION_GRANTED, 2}
-
-    def _request_microphone_permission(self) -> bool:
-        """请求麦克风权限；页面保持打开，由回调触发状态刷新。"""
-        value = self._microphone_permission_value()
-        if value in {_AUDIO_RECORD_PERMISSION_GRANTED, 2}:
-            return True
-
-        audio_info = self._audio_permission_class()
-        audio_class = audio_info[1] if audio_info is not None else None
-        if audio_info is not None and audio_info[0] == "AVAudioApplication":
-            # 动态 runtime 类没有 AVFAudio 的 PyObjC metadata；补上 block
-            # 签名，否则会在真实 App 中抛出 “block, but no signature available”。
-            try:
-                objc.registerMetaDataForSelector(
-                    b"AVAudioApplication",
-                    b"requestRecordPermissionWithCompletionHandler:",
-                    _AUDIO_PERMISSION_REQUEST_METADATA,
-                )
-            except Exception:
-                self._logger.exception("注册 AVAudio 麦克风授权回调签名失败")
-
-        request = getattr(audio_class, "requestRecordPermissionWithCompletionHandler_", None)
-        if audio_class is not None and request is not None and value in {
-            _AUDIO_RECORD_PERMISSION_UNDETERMINED,
-            0,
-        }:
-            def completed(_granted):
-                self._microphone_permission_callback = None
-                AppHelper.callAfter(self.refresh_accessibility_permission_status)
-
-            try:
-                # 这是 AVAudioApplication 的类方法，不能从 sharedInstance
-                # 返回的实例上调用。
-                self._microphone_permission_callback = completed
-                request(completed)
-                self._logger.info("请求 macOS 麦克风授权")
-                return False
-            except Exception:
-                self._logger.exception("请求 macOS 麦克风授权失败")
-
-        self._open_microphone_settings()
-        return False
-
-    def _open_privacy_settings(self, urls, label: str) -> bool:
-        """打开指定的系统隐私页面，作为系统请求无 UI 时的兜底。"""
-        workspace = AppKit.NSWorkspace.sharedWorkspace()
-        for raw_url in urls:
-            try:
-                url = NSURL.URLWithString_(raw_url)
-                if url is not None and workspace.openURL_(url):
-                    self._logger.info("已打开 macOS %s 设置：%s", label, raw_url)
-                    return True
-            except Exception:
-                self._logger.exception("打开 macOS %s 设置失败：%s", label, raw_url)
-        self._logger.warning("无法打开 macOS %s 设置，请在系统设置 → 隐私与安全性中手动处理", label)
-        return False
-
-    def _open_input_monitoring_settings(self) -> bool:
-        """打开系统设置的“输入监控”页面。"""
-        return self._open_privacy_settings(_INPUT_MONITORING_SETTINGS_URLS, "输入监控")
-
-    def _open_microphone_settings(self) -> bool:
-        """打开系统设置的“麦克风”页面。"""
-        return self._open_privacy_settings(_MICROPHONE_SETTINGS_URLS, "麦克风")
-
-    def _open_accessibility_settings(self) -> bool:
-        """打开系统设置的“辅助功能”页面。"""
-        return self._open_privacy_settings(_ACCESSIBILITY_SETTINGS_URLS, "辅助功能")
+    def _open_accessibility_settings(self):
+        return self._permissions()._open_accessibility_settings()
 
     def get_permission_status(self) -> dict[str, bool]:
-        """返回欢迎页使用的实时权限状态。"""
-        return {
-            "microphone": self._has_microphone_permission(),
-            "accessibility": bool(getattr(self, "_accessibility_trusted", False)),
-            "input_monitoring": bool(getattr(self, "_input_monitoring_trusted", False)),
-        }
+        return {key: state.granted for key, state in self.get_permission_details().items()}
 
     def request_permission(self, permission: str) -> bool:
-        """从欢迎页的单个权限行发起请求，不弹出一次性 App Alert。"""
-        permission = str(permission or "")
-        if permission == "microphone":
-            return self._request_microphone_permission()
-        if permission == "accessibility":
-            self._check_accessibility_permission(request_prompt=True)
-            if not getattr(self, "_accessibility_trusted", False):
-                self._open_accessibility_settings()
-            return bool(getattr(self, "_accessibility_trusted", False))
-        if permission == "input_monitoring":
-            return self.check_input_monitoring_permission()
-        return False
+        return self._permissions().request(str(permission or ""))
 
     def check_input_monitoring_permission(self):
-        """由菜单栏“输入监控权限”项触发请求，并在必要时打开系统设置。"""
-        trusted = self._has_input_monitoring_permission(prompt=False)
-        if not trusted:
-            self._logger.info("请求 macOS 输入监控授权")
-            trusted = self._has_input_monitoring_permission(prompt=True)
-
-        self._input_monitoring_trusted = bool(trusted)
-        self._set_input_monitoring_permission_status(self._input_monitoring_trusted)
-        if not self._input_monitoring_trusted:
-            self._open_input_monitoring_settings()
-        else:
-            # 让辅助功能状态和监听器状态也同步一次；已有辅助功能权限时，
-            # pynput 的 event tap 不需要因输入监控状态变化而重建。
-            self._check_accessibility_permission()
-        return self._input_monitoring_trusted
+        """菜单与权限页使用相同的请求入口。"""
+        return self.request_permission("input_monitoring")
 
     def _keyboard_listener_is_healthy(self) -> bool:
         """判断 pynput 监听器是否真的建立了 event tap，而不只是线程存活。"""
@@ -1341,8 +1119,6 @@ class VoiceInputApp:
             missing.append("辅助功能权限")
         # 当前 macOS 在辅助功能已授权时可以让 pynput 的 event tap 工作；
         # 单独的输入监控未授权只有在它同时造成监听器异常时才需要弹出修复指引。
-        if not input_monitoring_trusted and (not accessibility_trusted or not listener_healthy):
-            missing.append("输入监控权限")
         if accessibility_trusted and listener_exists and not listener_healthy:
             missing.append("全局键盘监听器")
 
@@ -1432,15 +1208,12 @@ class VoiceInputApp:
         if not accessibility_trusted and request_prompt:
             self._logger.info("请求 macOS 辅助功能授权引导")
             accessibility_trusted = bool(self._has_accessibility_permission(prompt=True))
-        if not input_monitoring_trusted and request_prompt:
-            self._logger.info("请求 macOS 输入监控授权引导")
-            input_monitoring_trusted = bool(self._has_input_monitoring_permission(prompt=True))
 
         self._accessibility_trusted = accessibility_trusted
         self._input_monitoring_trusted = input_monitoring_trusted
         self._set_accessibility_permission_status(accessibility_trusted)
         self._set_input_monitoring_permission_status(input_monitoring_trusted)
-        trusted = accessibility_trusted and input_monitoring_trusted
+        trusted = accessibility_trusted
 
         # 授权发生在 App 已经运行之后：重新创建 event tap，避免旧监听器仍停留
         # 在“未受信任”状态。启动阶段 listener 尚未创建，不会重复启动。
@@ -1477,9 +1250,9 @@ class VoiceInputApp:
         if not self._accessibility_trusted:
             print("⚠️  当前 App 未获得辅助功能权限，右 Command 热键不会生效")
         if not self._accessibility_trusted:
-            print("   请在「系统设置 → 隐私与安全性 → 辅助功能」允许 WhisperCppCmd.app")
+            print("   请在「系统设置 → 隐私与安全性 → 辅助功能」允许当前正在运行的 App")
         if not self._input_monitoring_trusted:
-            print("   可在「系统设置 → 隐私与安全性 → 输入监控」单独允许 WhisperCppCmd.app")
+            print("   可在「系统设置 → 隐私与安全性 → 输入监控」单独允许当前正在运行的 App")
         print("   请在欢迎页点击对应权限行的“打开设置”；授权后页面会自动刷新")
 
     def check_accessibility_permission(self):
@@ -1487,15 +1260,17 @@ class VoiceInputApp:
         return self.request_permission("accessibility")
 
     def request_permissions(self):
-        """兼容旧调用：请求全部权限，页面本身保持打开并持续刷新。"""
-        self.request_permission("microphone")
-        self.request_permission("accessibility")
-        self.request_permission("input_monitoring")
-        self.refresh_accessibility_permission_status()
+        """打开统一权限页，由用户逐项授权，避免叠加系统弹窗。"""
+        self.open_dashboard()
 
     def refresh_accessibility_permission_status(self):
         """菜单打开时静默刷新权限状态，不主动弹出系统授权引导。"""
         self._check_accessibility_permission()
+        if getattr(self, "pipeline", None) is not None:
+            if self._permissions().screen_capture_granted():
+                self._ensure_sysref_running()
+            elif getattr(self, "_sysref", None) is not None:
+                self._shutdown_sysref()
         dashboard = getattr(self, "_dashboard_window", None)
         if dashboard is not None and dashboard.window is not None and dashboard.window.isVisible():
             dashboard.refresh()
@@ -1699,6 +1474,7 @@ class VoiceInputApp:
         if self.pipeline is not None:
             self.pipeline.config.ref_cancel = self.settings.ref_cancel
         if self.settings.ref_cancel:
+            self._sysref_start_failed = False
             self._ensure_sysref_running()
         else:
             self._shutdown_sysref()
@@ -1709,6 +1485,10 @@ class VoiceInputApp:
     def _ensure_sysref_running(self):
         """开关打开且扬声器输出时预热常驻采集。不阻塞按键。"""
         if not self.settings.ref_cancel:
+            return
+        if not self._permissions().screen_capture_granted():
+            return
+        if getattr(self, "_sysref_start_failed", False):
             return
         try:
             from core.sysref import (
@@ -1741,10 +1521,12 @@ class VoiceInputApp:
     def _start_sysref_async(self, cap):
         try:
             if not cap.start():
+                self._sysref_start_failed = True
                 with self._sysref_lock:
                     if self._sysref is cap:
                         self._sysref = None
         except Exception:
+            self._sysref_start_failed = True
             self._logger.warning("系统参考采集后台启动失败，回退原声", exc_info=True)
             with self._sysref_lock:
                 if self._sysref is cap:
@@ -2101,6 +1883,13 @@ class VoiceInputApp:
             self._current_trace = None
             self._last_result = "请先在模型目录放入模型，并从菜单重新加载模型"
             AppHelper.callAfter(self._refresh_status_bar_details)
+            return
+        if not self._has_microphone_permission():
+            self._current_trace = None
+            self._last_result = "请先在权限页允许麦克风"
+            self._logger.info("录音未启动：当前 App 未获得麦克风权限")
+            AppHelper.callAfter(self.open_dashboard)
+            self._capsule_show_result(self._last_result)
             return
         self.pipeline.trace = trace
         self.pipeline.audio_source.trace = trace

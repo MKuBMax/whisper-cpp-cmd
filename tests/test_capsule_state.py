@@ -41,6 +41,7 @@ def _make_capsule_app(monkeypatch, show_overlay=True, state="idle"):
     app._start_backend_warmup = lambda: None
     app._log_perf = lambda *_a, **_k: None
     app._schedule_idle_release_timer = lambda: None
+    app._has_microphone_permission = lambda: True
     app.pipeline = object()
     app.copy_text = lambda text: True
     monkeypatch.setattr(AppHelper, "callAfter", lambda fn, *args: fn(*args))
@@ -165,3 +166,15 @@ def test_toggle_overlay_off_hides_capsule(monkeypatch):
     app.toggle_overlay()
     assert app.settings.show_overlay is False
     assert app._overlay.calls == ["hide"]
+
+
+def test_missing_microphone_does_not_start_capture(monkeypatch):
+    app = _make_capsule_app(monkeypatch)
+    app.pipeline = _recording_pipeline()
+    app._has_microphone_permission = lambda: False
+    shown = []
+    app.open_dashboard = lambda: shown.append(True)
+    app._handle_press(DictationTrace.create())
+    assert app.pipeline.starts == 0
+    assert shown == [True]
+    assert "麦克风" in app._last_result

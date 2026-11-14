@@ -214,14 +214,14 @@ def test_permission_transition_restarts_listener(monkeypatch):
     assert app.listener.started is True
 
 
-def test_input_monitoring_is_required_for_combined_permission(monkeypatch):
+def test_optional_input_monitoring_does_not_block_accessibility(monkeypatch):
     app = VoiceInputApp.__new__(VoiceInputApp)
     app._logger = logging.getLogger(__name__)
     app.status_bar = None
     monkeypatch.setattr(app, "_has_accessibility_permission", lambda prompt=False: True)
     monkeypatch.setattr(app, "_has_input_monitoring_permission", lambda prompt=False: False)
 
-    assert app._check_accessibility_permission() is False
+    assert app._check_accessibility_permission() is True
     assert app._accessibility_trusted is True
     assert app._input_monitoring_trusted is False
 
@@ -231,8 +231,9 @@ def test_input_monitoring_action_opens_settings_when_request_has_no_ui(monkeypat
     app._logger = logging.getLogger(__name__)
     app.status_bar = None
     opened = []
-    monkeypatch.setattr(app, "_has_input_monitoring_permission", lambda prompt=False: False)
-    monkeypatch.setattr(app, "_open_input_monitoring_settings", lambda: opened.append(True))
+    manager = app._permissions()
+    monkeypatch.setattr(manager, "_has_input_monitoring_permission", lambda prompt=False: False)
+    monkeypatch.setattr(manager, "_open_input_monitoring_settings", lambda: opened.append(True))
 
     assert app.check_input_monitoring_permission() is False
     assert opened == [True]

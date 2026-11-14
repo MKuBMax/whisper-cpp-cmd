@@ -24,16 +24,37 @@ if [ ! -x "$ARM64_PYTHON" ]; then
   exit 1
 fi
 
-# alias 构建只写 build/dev，不碰 release/ 和 /Applications。
-rm -rf "$BUILD_DIR" "$DIST_DIR" "$DEV_APP"
+# Source edits need only a restart. Reuse the bundle so TCC sees a stable launcher.
 cd "$PROJECT_DIR"
-"$ARM64_PYTHON" setup_dev.py py2app -A \
-  --dist-dir "$DIST_DIR" \
-  --bdist-base "$BUILD_DIR" >/tmp/whisper_dev_app_build.log 2>&1 || {
-  tail -30 /tmp/whisper_dev_app_build.log >&2
-  exit 1
-}
-ditto "$DIST_DIR/$DEV_APP_NAME.app" "$DEV_APP"
+DEV_BUILD_FINGERPRINT="$("$ARM64_PYTHON" - <<'PYBUILD'
+import hashlib
+import importlib.metadata
+import pathlib
+import sys
+fingerprint = hashlib.sha256()
+for name in ("setup_dev.py", "app_bootstrap.py", "VERSION", ".py2app-assets/WhisperCppCmd.icns"):
+    path = pathlib.Path(name)
+    fingerprint.update(name.encode())
+    fingerprint.update(path.read_bytes() if path.exists() else b"missing")
+fingerprint.update((sys.executable + sys.version + importlib.metadata.version("py2app")).encode())
+print(fingerprint.hexdigest())
+PYBUILD
+)"
+DEV_PREVIOUS_FINGERPRINT="$(cat "$DEV_APP/Contents/dev-build-fingerprint" 2>/dev/null || true)"
+if [ ! -x "$DEV_EXECUTABLE" ] || [ "$DEV_BUILD_FINGERPRINT" != "$DEV_PREVIOUS_FINGERPRINT" ]; then
+  # alias 构建只写 build/dev，不碰 release/ 和 /Applications。
+  rm -rf "$BUILD_DIR" "$DIST_DIR" "$DEV_APP"
+  "$ARM64_PYTHON" setup_dev.py py2app -A \
+    --dist-dir "$DIST_DIR" \
+    --bdist-base "$BUILD_DIR" >/tmp/whisper_dev_app_build.log 2>&1 || {
+    tail -30 /tmp/whisper_dev_app_build.log >&2
+    exit 1
+  }
+  ditto "$DIST_DIR/$DEV_APP_NAME.app" "$DEV_APP"
+  printf '%s\n' "$DEV_BUILD_FINGERPRINT" > "$DEV_APP/Contents/dev-build-fingerprint"
+else
+  echo "==> 复用 DEV 启动器（保留权限身份，加载最新源码）"
+fi
 
 BUNDLE_ALIAS="$(/usr/libexec/PlistBuddy -c 'Print :PyOptions:alias' \
   "$DEV_APP/Contents/Info.plist" 2>/dev/null || true)"
