@@ -6,7 +6,7 @@
 import time
 import logging
 from typing import Optional, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from .audio_source import AudioSource, AudioConfig
@@ -64,6 +64,13 @@ class PipelineResult:
     processing_time: float = 0.0
     rtf: float = 0.0
     no_speech: bool = False
+    # 可观测性扩展字段：全部带默认值，旧调用方不受影响。
+    # failure_reason 取值见 core.perf_log.FAILURE_REASONS。
+    first_char_ms: Optional[float] = None       # 松键 → 交付完成（粘贴/复制）
+    recording_id: Optional[str] = None          # 音频归档互链
+    failure_reason: Optional[str] = None        # 失败原因枚举
+    delivery: Optional[str] = None              # sent / copied / failed / none
+    stages: dict = field(default_factory=dict)  # 分段耗时（秒）
 
 
 class Pipeline:
@@ -224,10 +231,20 @@ class Pipeline:
         if not self.recorder.is_recording:
             return PipelineResult(
                 success=False,
-                error="未录音"
+                error="未录音",
+                failure_reason="not_recording",
             )
         
         start_time = time.time()
+        stage_clock = time.perf_counter()
+        stages: dict = {}
+
+        def mark_stage(name: str) -> None:
+            nonlocal stage_clock
+            now = time.perf_counter()
+            stages[name] = round(now - stage_clock, 4)
+            stage_clock = now
+
         trace = self.trace
         archive_entry: Optional[AudioArchiveEntry] = None
         if isinstance(trace, DictationTrace):
@@ -245,13 +262,17 @@ class Pipeline:
                 import numpy as np
 
                 original_audio = np.asarray(audio_data, dtype=np.float32).copy()
+            mark_stage("capture_stop")
             self._fetch_ref_audio()
+            mark_stage("ref_fetch")
 
             if audio_data is None or len(audio_data) == 0:
                 logger.warning("停止录音后没有音频数据")
                 return PipelineResult(
                     success=False,
-                    error="没有录音数据"
+                    error="没有录音数据",
+                    failure_reason="no_audio",
+                    stages=stages,
                 )
 
             duration = len(audio_data) / self.config.audio.sample_rate
@@ -262,6 +283,8 @@ class Pipeline:
                     success=False,
                     error=f"录音太短 ({duration:.2f}秒)",
                     recording_duration=duration,
+                    failure_reason="too_short",
+                    stages=stages,
                 )
 
             signal = analyze_audio(audio_data, self.config.audio.sample_rate)
@@ -272,6 +295,8 @@ class Pipeline:
                     error="录音数据无效",
                     recording_duration=duration,
                     processing_time=time.time() - start_time,
+                    failure_reason="invalid_audio",
+                    stages=stages,
                 )
             if signal.is_digital_silence:
                 # 这是 VAD 之前的防线，只处理没有任何有效电平的录音；
@@ -287,6 +312,7 @@ class Pipeline:
                     recording_duration=duration,
                     processing_time=time.time() - start_time,
                     no_speech=True,
+                    stages=stages,
                 )
             
             logger.info("开始预处理：duration=%.2fs samples=%s", duration, len(audio_data))
@@ -308,14 +334,17 @@ class Pipeline:
                     ref_cancel_applied = True
                 except Exception:
                     logger.warning("参考消除失败，回退原声", exc_info=True)
+            mark_stage("ref_cancel")
             process_start = time.time()
             processed_audio = self.processor.process(audio_data, self.config.audio.sample_rate)
             logger.info("预处理完成：elapsed=%.2fs", time.time() - process_start)
+            mark_stage("preprocess")
             if isinstance(trace, DictationTrace):
                 logger.info("%s pre_process done elapsed=%.2fs", trace.prefix("pre_process"), time.time() - process_start)
             
             if getattr(self, "before_transcribe", None) is not None:
                 self.before_transcribe()
+                mark_stage("backend_wait")
 
             # whisper-server applies Silero VAD inside its own process and does
             # not expose the reduced waveform.  Materialize the same speech
@@ -341,6 +370,7 @@ class Pipeline:
                         )
                 except Exception:
                     logger.warning("生成 VAD 后归档音频失败，继续识别", exc_info=True)
+            mark_stage("vad")
 
             try:
                 archive_entry = self.audio_archive.save_pending(
@@ -368,12 +398,14 @@ class Pipeline:
                 )
             except Exception:
                 logger.warning("保存识别音频归档失败，继续识别", exc_info=True)
+            mark_stage("archive")
             transcribe_start = time.time()
             result = self.model_engine.transcribe(
                 processed_audio,
                 trace=trace,
                 audio_path=archive_entry.audio_path if archive_entry is not None else None,
             )
+            mark_stage("transcribe")
             if archive_entry is not None:
                 has_text = bool((result.text or "").strip())
                 try:
@@ -407,11 +439,22 @@ class Pipeline:
             logger.info("输出处理完成：elapsed=%.2fs", time.time() - output_start)
             if isinstance(trace, DictationTrace):
                 logger.info("%s output done elapsed=%.2fs", trace.prefix("output"), time.time() - output_start)
+            mark_stage("output")
             
+            first_char_ms = None
+            delivery = None
             if result.success and output.text and paste_output and self.config.output.auto_paste:
                 paste_start = time.time()
                 paste_ok = self.clipboard.insert(output.text)
-                logger.info("自动粘贴完成：ok=%s elapsed=%.2fs", paste_ok, time.time() - paste_start)
+                mark_stage("paste")
+                delivery = str(getattr(self.clipboard, "last_delivery", "none") or "none")
+                if isinstance(trace, DictationTrace):
+                    since_release = trace.since_release_ms()
+                    first_char_ms = round(since_release, 1) if since_release is not None else None
+                logger.info(
+                    "自动粘贴完成：ok=%s elapsed=%.2fs first_char_ms=%s delivery=%s",
+                    paste_ok, time.time() - paste_start, first_char_ms, delivery,
+                )
                 if isinstance(trace, DictationTrace):
                     logger.info("%s paste done ok=%s elapsed=%.2fs", trace.prefix("paste"), paste_ok, time.time() - paste_start)
             
@@ -425,6 +468,11 @@ class Pipeline:
                 processing_time=total_time,
                 rtf=result.rtf,
                 no_speech=raw_no_speech,
+                first_char_ms=first_char_ms,
+                recording_id=archive_entry.recording_id if archive_entry is not None else None,
+                failure_reason=None if result.success else "transcribe_error",
+                delivery=delivery,
+                stages=stages,
             )
             
             if self._on_complete_callback:
@@ -440,7 +488,9 @@ class Pipeline:
             return PipelineResult(
                 success=False,
                 error=str(e),
-                processing_time=time.time() - start_time
+                processing_time=time.time() - start_time,
+                failure_reason="exception",
+                stages=stages,
             )
         finally:
             # ffmpeg 音频流由 AudioSource 自己管理空闲释放，

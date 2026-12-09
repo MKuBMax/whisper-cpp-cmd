@@ -129,6 +129,7 @@ class StatusBarController(NSObject):
         item(self.preferences_menu, "edit_glossary_item", "编辑术语表…", "editGlossary:")
         item(self.preferences_menu, "reload_glossary_item", "应用术语表", "reloadGlossary:")
         self.status_menu.addItem_(AppKit.NSMenuItem.separatorItem())
+        item(self.status_menu, "stats_item", "统计面板…", "showStats:")
         item(self.status_menu, "update_item", "检查更新…", "checkForUpdates:")
         item(self.status_menu, "export_diagnostic_item", "导出诊断报告…", "exportDiagnostic:")
         archive_item = item(self.status_menu, "audio_archive_item", "最近语音记录")

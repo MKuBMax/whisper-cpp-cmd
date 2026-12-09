@@ -68,10 +68,15 @@ from config.paths import (
 )
 from config.version import APP_VERSION, UPDATE_REPOSITORY
 from core.audio_archive import AudioArchive
-from core.dictation_trace import DictationTrace
+from core.dictation_trace import DictationTrace, read_trace_log_lines
 from core.pipeline import Pipeline, PipelineConfig, AudioConfig
-from core.perf_log import append_perf_log
-from core.stats import format_stats, load_perf_records, summarize_perf_records
+from core.perf_log import append_perf_log, truncate_error
+from core.stats import (
+    format_perf_detail,
+    format_stats,
+    load_perf_records,
+    summarize_perf_records,
+)
 from core.update_checker import (
     cleanup_staged_app,
     fetch_latest_release,
@@ -591,6 +596,44 @@ class VoiceInputApp:
     def get_stats_text(self) -> str:
         summary = summarize_perf_records(load_perf_records(self._perf_log_path))
         return f"WhisperCppCmd {APP_VERSION}\n\n{format_stats(summary)}"
+
+    def get_perf_summary(self):
+        """统计面板概览指标（含 p50/p95 与失败分类）。"""
+        return summarize_perf_records(load_perf_records(self._perf_log_path))
+
+    def get_perf_records(self, limit: int = 100) -> list[dict]:
+        """最近的 perf 记录，新在前；供统计表格展示。"""
+        records = load_perf_records(self._perf_log_path)
+        records.reverse()
+        if limit and limit > 0:
+            records = records[:limit]
+        return records
+
+    def get_perf_detail(self, record: dict) -> dict:
+        """单次听写详情：格式化文本 + 音频可用性，供详情区与按钮使用。"""
+        record = record if isinstance(record, dict) else {}
+        recording_id = record.get("recording_id")
+        has_audio = False
+        if recording_id:
+            try:
+                has_audio = self.audio_archive.get_recording(recording_id) is not None
+            except Exception:
+                has_audio = False
+        trace_id = record.get("trace_id")
+        if not has_audio and trace_id:
+            # 旧 perf 记录没有 recording_id；归档元数据一直带 trace_id，
+            # 回退按 trace 匹配，让最近的旧听写也能打开对应音频。
+            try:
+                for entry in self.audio_archive.list_recent():
+                    if entry.get("trace_id") == trace_id:
+                        recording_id = entry.get("recording_id") or recording_id
+                        has_audio = True
+                        break
+            except Exception:
+                pass
+        log_lines = read_trace_log_lines(trace_id) if trace_id else []
+        text = format_perf_detail(record, log_lines=log_lines, has_audio=has_audio)
+        return {"text": text, "recording_id": recording_id, "has_audio": has_audio}
 
     def show_stats(self) -> None:
         if self._stats_window is None:
@@ -1808,6 +1851,7 @@ class VoiceInputApp:
         trace = self._take_active_trace(expected=trace)
         if trace is None:
             return
+        trace.mark_released()
         self._logger.warning(
             "%s 未收到按键释放事件，物理按键已抬起，自动补发释放",
             trace.prefix("release_recover"),
@@ -1846,6 +1890,7 @@ class VoiceInputApp:
             trace = self._take_active_trace()
             if trace is None:
                 return
+            trace.mark_released()
             self._logger.info("%s 按键释放：右Command", trace.prefix("release") if trace else "[release]")
             if self._dictation_queue is not None:
                 self._dictation_queue.put(("release", trace))
@@ -1869,8 +1914,9 @@ class VoiceInputApp:
                     self._handle_press(trace)
                 elif kind == "release":
                     self._handle_release(trace)
-            except Exception:
+            except Exception as e:
                 self._logger.exception("dictation worker 处理 %s 异常", kind)
+                self._log_perf_failure(trace, "worker_exception", error=str(e))
                 self._set_state("error")
                 self._capsule_show_result("录音未完成，请重试")
             finally:
@@ -1882,12 +1928,14 @@ class VoiceInputApp:
         if self.pipeline is None:
             self._current_trace = None
             self._last_result = "请先在模型目录放入模型，并从菜单重新加载模型"
+            self._log_perf_failure(trace, "no_pipeline", error=self._last_result)
             AppHelper.callAfter(self._refresh_status_bar_details)
             return
         if not self._has_microphone_permission():
             self._current_trace = None
             self._last_result = "请先在权限页允许麦克风"
             self._logger.info("录音未启动：当前 App 未获得麦克风权限")
+            self._log_perf_failure(trace, "mic_permission", error=self._last_result)
             AppHelper.callAfter(self.open_dashboard)
             self._capsule_show_result(self._last_result)
             return
@@ -1926,12 +1974,18 @@ class VoiceInputApp:
                 else:
                     self._last_result = "错误：录音启动失败"
                     print("\n❌ 录音启动失败")
+                self._log_perf_failure(
+                    trace, "recording_start_failed", error=self._last_result
+                )
                 self._set_state("error")
                 self._refresh_status_bar_details()
 
     def _handle_release(self, trace):
         """worker：处理按键释放（停止录音、转录、粘贴等重操作）。"""
         self._current_trace = trace
+        if trace is not None:
+            # 监听线程正常已标记；这里是 watchdog 丢事件时的兜底，幂等不覆盖。
+            trace.mark_released()
         if self.pipeline is None:
             self._current_trace = None
             return
@@ -1956,6 +2010,7 @@ class VoiceInputApp:
                 result = self.pipeline.stop_recording(paste_output=True)
             except Exception as e:
                 self._logger.exception("stop_recording 异常")
+                self._log_perf_failure(trace, "release_exception", error=str(e))
                 self._capsule_show_result("识别未完成，请重试")
                 self._last_result = f"错误：{e}"
                 self._set_state("error")
@@ -2068,27 +2123,71 @@ class VoiceInputApp:
     def reload_model(self):
         self.load_model_async(self.settings.current_model, force=True)
 
+    def _perf_base_record(self, trace):
+        """perf 记录的公共字段；成功与失败记录共用同一套键。"""
+        return {
+            "ts": datetime.now().isoformat(timespec="seconds"),
+            "trace_id": trace.trace_id if trace else None,
+            "model": self.settings.current_model,
+            "language": self.settings.language,
+            "mode": self.settings.dictation_mode,
+            "use_vad": self.settings.use_vad,
+        }
+
     def _log_perf(self, result, trace):
-        """把本次听写的性能数据追加到 perf.jsonl（延迟/RTF 度量基线）。"""
+        """把本次听写的性能数据追加到 perf.jsonl（延迟/RTF/分段耗时基线）。"""
         try:
-            record = {
-                "ts": datetime.now().isoformat(timespec="seconds"),
-                "trace_id": trace.trace_id if trace else None,
-                "model": self.settings.current_model,
-                "language": self.settings.language,
-                "mode": self.settings.dictation_mode,
-                "use_vad": self.settings.use_vad,
+            first_char_ms = getattr(result, "first_char_ms", None)
+            record = self._perf_base_record(trace)
+            record.update({
                 "duration_s": round(result.recording_duration, 3),
                 "processing_s": round(result.processing_time, 3),
                 "rtf": round(result.rtf, 3),
                 "text_len": len(result.text or ""),
                 "no_speech": bool(getattr(result, "no_speech", False)),
-                "first_char_ms": None,
+                "first_char_ms": round(first_char_ms, 1) if first_char_ms is not None else None,
                 "success": result.success,
-            }
+                "failure_reason": getattr(result, "failure_reason", None),
+                "recording_id": getattr(result, "recording_id", None),
+                "delivery": getattr(result, "delivery", None),
+                "stages": getattr(result, "stages", None) or {},
+                "error": truncate_error(getattr(result, "error", None)),
+            })
+            if trace is not None:
+                trace.perf_logged = True
             append_perf_log(self._perf_log_path, record)
         except Exception:
             self._logger.debug("写 perf 日志失败", exc_info=True)
+
+    def _log_perf_failure(self, trace, reason, error=None):
+        """未进入 pipeline 的听写失败也计入 perf.jsonl，成功率才完整。
+
+        同一 trace 只记一次（trace.perf_logged），避免按键链路多处
+        异常处理重复计数。
+        """
+        try:
+            if trace is not None and getattr(trace, "perf_logged", False):
+                return
+            record = self._perf_base_record(trace)
+            record.update({
+                "duration_s": 0.0,
+                "processing_s": 0.0,
+                "rtf": 0.0,
+                "text_len": 0,
+                "no_speech": False,
+                "first_char_ms": None,
+                "success": False,
+                "failure_reason": reason,
+                "recording_id": None,
+                "delivery": None,
+                "stages": {},
+                "error": truncate_error(error),
+            })
+            if trace is not None:
+                trace.perf_logged = True
+            append_perf_log(self._perf_log_path, record)
+        except Exception:
+            self._logger.debug("写 perf 失败日志出错", exc_info=True)
 
     def _register_system_sleep_wake(self):
         """注册系统睡眠/唤醒通知，醒来后失效设备缓存避免录音失灵。"""

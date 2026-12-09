@@ -23,3 +23,18 @@ def test_explicit_close_action_keeps_app_running():
     assert controller.respondsToSelector_("closeDashboard:")
     controller.closeDashboard_(None)
     assert closed == [True]
+
+
+def test_stats_menu_item_wired_to_show_stats():
+    """统计面板入口：952a416 精简菜单时曾丢失，这里钉住回归。"""
+    opened = []
+    app = type("App", (), {"show_stats": lambda _self: opened.append(True)})()
+    controller = StatusBarController.alloc().initWithApp_(app)
+
+    item = controller.status_menu.itemWithTitle_("统计面板…")
+    assert item is not None
+    assert str(item.action()) == "showStats:"
+    assert item.target() is controller
+
+    controller.showStats_(None)
+    assert opened == [True]

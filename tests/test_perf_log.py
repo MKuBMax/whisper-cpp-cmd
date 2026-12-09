@@ -48,6 +48,12 @@ class _FakeResult:
     rtf = 0.4
     text = "你好"
     success = True
+    first_char_ms = 432.19
+    recording_id = "rec-42"
+    failure_reason = None
+    delivery = "sent"
+    stages = {"capture_stop": 0.05, "transcribe": 0.8}
+    error = None
 
 
 class _FakeTrace:
@@ -69,7 +75,8 @@ def test_log_perf_builds_full_record(monkeypatch):
     captured = []
     monkeypatch.setattr("app.controller.append_perf_log", lambda path, rec: captured.append(rec))
     app = _make_app()
-    app._log_perf(_FakeResult(), _FakeTrace())
+    trace = _FakeTrace()
+    app._log_perf(_FakeResult(), trace)
     assert len(captured) == 1
     rec = captured[0]
     assert rec["trace_id"] == "abc12345"
@@ -80,9 +87,94 @@ def test_log_perf_builds_full_record(monkeypatch):
     assert rec["processing_s"] == 1.0
     assert rec["rtf"] == 0.4
     assert rec["text_len"] == 2
-    assert rec["first_char_ms"] is None
+    assert rec["first_char_ms"] == 432.2
     assert rec["success"] is True
+    assert rec["recording_id"] == "rec-42"
+    assert rec["delivery"] == "sent"
+    assert rec["failure_reason"] is None
+    assert rec["stages"]["transcribe"] == 0.8
     assert "ts" in rec
+    # 写入后 trace 标记为已记录，防止失败路径重复计数
+    assert trace.perf_logged is True
+
+
+def test_log_perf_tolerates_legacy_results_without_new_fields(monkeypatch):
+    captured = []
+    monkeypatch.setattr("app.controller.append_perf_log", lambda path, rec: captured.append(rec))
+    app = _make_app()
+
+    class LegacyResult:
+        recording_duration = 1.0
+        processing_time = 0.5
+        rtf = 0.5
+        text = "旧"
+        success = True
+
+    app._log_perf(LegacyResult(), None)
+    rec = captured[0]
+    assert rec["first_char_ms"] is None
+    assert rec["recording_id"] is None
+    assert rec["delivery"] is None
+    assert rec["failure_reason"] is None
+    assert rec["stages"] == {}
+    assert rec["error"] is None
+
+
+def test_log_perf_truncates_long_error(monkeypatch):
+    captured = []
+    monkeypatch.setattr("app.controller.append_perf_log", lambda path, rec: captured.append(rec))
+    app = _make_app()
+
+    class FailedResult(_FakeResult):
+        success = False
+        failure_reason = "transcribe_error"
+        error = "错" * 500
+
+    app._log_perf(FailedResult(), _FakeTrace())
+    rec = captured[0]
+    assert len(rec["error"]) == 200
+    assert rec["failure_reason"] == "transcribe_error"
+
+
+def test_log_perf_failure_writes_failed_record(monkeypatch):
+    captured = []
+    monkeypatch.setattr("app.controller.append_perf_log", lambda path, rec: captured.append(rec))
+    app = _make_app()
+    trace = _FakeTrace()
+
+    app._log_perf_failure(trace, "mic_permission", error="请先在权限页允许麦克风")
+
+    assert len(captured) == 1
+    rec = captured[0]
+    assert rec["success"] is False
+    assert rec["failure_reason"] == "mic_permission"
+    assert rec["trace_id"] == "abc12345"
+    assert rec["duration_s"] == 0.0
+    assert rec["first_char_ms"] is None
+    assert rec["stages"] == {}
+    assert rec["error"] == "请先在权限页允许麦克风"
+    assert trace.perf_logged is True
+
+
+def test_log_perf_failure_dedupes_per_trace(monkeypatch):
+    captured = []
+    monkeypatch.setattr("app.controller.append_perf_log", lambda path, rec: captured.append(rec))
+    app = _make_app()
+    trace = _FakeTrace()
+
+    app._log_perf_failure(trace, "recording_start_failed")
+    app._log_perf_failure(trace, "worker_exception")  # 同一 trace 不应重复计数
+
+    assert len(captured) == 1
+    assert captured[0]["failure_reason"] == "recording_start_failed"
+
+
+def test_log_perf_failure_survives_write_errors(monkeypatch):
+    def boom(path, rec):
+        raise OSError("disk full")
+    monkeypatch.setattr("app.controller.append_perf_log", boom)
+    app = _make_app()
+    app._log_perf_failure(_FakeTrace(), "no_pipeline")  # 不应抛异常
 
 
 def test_log_perf_swallows_errors(monkeypatch):
