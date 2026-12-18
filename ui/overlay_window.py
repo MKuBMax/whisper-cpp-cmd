@@ -164,7 +164,7 @@ def follow_frame(mouse_x, mouse_y, gap, width, height, screens):
 
 
 def caret_overlay_frame(caret_x, caret_bottom, caret_height, gap, width, height, screens):
-    """将胶囊放在插入点旁，优先右侧；屏幕边缘翻转并夹紧。"""
+    """将胶囊放在插入点右下方；空间不足时翻转或夹紧到可见屏幕内。"""
     center_y = caret_bottom + caret_height / 2.0
     screens = list(screens)
     target = None
@@ -174,7 +174,7 @@ def caret_overlay_frame(caret_x, caret_bottom, caret_height, gap, width, height,
             target = screen
             break
     if target is None:
-        return None if screens else (caret_x + gap, center_y - height / 2.0)
+        return None if screens else (caret_x + gap, caret_bottom - gap - height)
 
     vfx, vfy, vfw, vfh = target[4:8]
     right_left = caret_x + gap
@@ -191,11 +191,22 @@ def caret_overlay_frame(caret_x, caret_bottom, caret_height, gap, width, height,
         desired_left = right_left if right_room >= left_room else left_left
         left = min(max(desired_left, vfx), vfx + vfw - width)
 
-    desired_bottom = center_y - height / 2.0
-    if height <= vfh:
-        bottom = min(max(desired_bottom, vfy), vfy + vfh - height)
-    else:
+    if height > vfh:
         bottom = vfy
+    else:
+        # AppKit 的 Y 轴向上：把胶囊顶部留在光标底边下方，避免压住光标
+        # 所在的文字；屏幕底部空间不足时优先翻到文字上方。
+        screen_top = vfy + vfh
+        below_room = max(0.0, caret_bottom - gap - vfy)
+        above_room = max(0.0, screen_top - caret_bottom - caret_height - gap)
+        if below_room >= height:
+            bottom = caret_bottom - gap - height
+        elif above_room >= height:
+            bottom = caret_bottom + caret_height + gap
+        elif below_room >= above_room:
+            bottom = vfy
+        else:
+            bottom = screen_top - height
     return (left, bottom)
 
 
