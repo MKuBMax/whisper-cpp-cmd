@@ -31,8 +31,11 @@
 - [扬声器音乐串扰与系统音频参考消除](music-bleed-ref-cancel.md)（关键方案：常驻采集 + 频点相干，维护禁区）
 - [最近识别音频归档](audio-archive.md)：保留最近 10 次交给识别管线的音频和结果，供长语音问题分析
 - [听写可观测性](perf-observability.md)：perf.jsonl 扩展字段、失败原因枚举、分段耗时与统计面板；含去重和字段同步禁区
+- [ORCA 与本项目音频处理对比](orca-audio-processing-comparison.md)：ORCA 本地 Whisper / 云端路径与本项目本地 whisper.cpp 的音频处理、归一化、VAD、语言和请求参数
 - [GUI 子进程 UTF-8 坑](gui-subprocess-ascii-decode-trap.md)
-- [浮窗玻璃材质实验结论](overlay-glass-experiments.md)
+- [浮窗材质实验与当前样式](overlay-glass-experiments.md)
+- [输入光标定位](caret-positioning.md)：AX 正常时读插入点；AX 树不含编辑区时使用本机屏幕合成裁剪的像素差分检测闪烁光标。
+- [录音中的实时转写预览](live-transcription-preview.md)：本地按停顿提交短句预览，松键后仍以完整录音的最终识别为准；系统参考消除开启时跳过未经消除的实时预览。
 
 ## 产品方向
 

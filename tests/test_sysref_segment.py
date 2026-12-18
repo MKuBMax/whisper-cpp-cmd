@@ -21,6 +21,26 @@ def test_segment_includes_preroll_and_body():
     assert np.isclose(out[-1], 0.2)
 
 
+def test_live_snapshot_maps_mic_offset_after_actual_preroll():
+    cap = SysRefCapture()
+    cap._handle_frame(0, _pcm_bytes(_PREROLL_SAMPLES, 0.1))
+    cap.begin_segment()
+    cap._handle_frame(0, _pcm_bytes(8000, 0.2))
+    cap._handle_frame(0, _pcm_bytes(8000, 0.3))
+
+    start = cap.get_segment_snapshot_from_mic_offset(0)
+    later = cap.get_segment_snapshot_from_mic_offset(8000)
+    assert start is not None and later is not None
+    assert start.size == 16000
+    assert np.all(np.isclose(start[:8000], 0.2))
+    assert np.all(np.isclose(later, 0.3))
+
+    # Snapshot reads must not consume anything from the final stop path.
+    complete = cap.end_segment()
+    assert complete is not None
+    assert complete.size == _PREROLL_SAMPLES + 16000
+
+
 def test_second_segment_does_not_keep_first_body():
     cap = SysRefCapture()
     cap._handle_frame(0, _pcm_bytes(8000, 0.3))

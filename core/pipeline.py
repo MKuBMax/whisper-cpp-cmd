@@ -498,6 +498,17 @@ class Pipeline:
             if self.audio_source.is_recording:
                 logger.info("finally: 录音状态未正确停止，强制停止收集")
                 self.audio_source.stop_recording()
+
+    def cancel_recording(self) -> bool:
+        """Stop capture and discard the take without running transcription or output."""
+        if not self.audio_source.is_recording:
+            return False
+        self.recorder.stop()
+        self.audio_source.stop_recording()
+        self._fetch_ref_audio()
+        self.config.ref_audio = None
+        logger.info("录音已取消：丢弃当前音频，不执行识别或输出")
+        return True
     
     def set_on_complete(self, callback: Callable):
         """设置完成回调"""

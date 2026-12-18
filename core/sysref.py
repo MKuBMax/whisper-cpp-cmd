@@ -104,6 +104,7 @@ class SysRefCapture:
         self._ring: list = []
         self._ring_n = 0
         self._seg: list = []
+        self._segment_preroll_samples = 0
         self._recording = False
 
     @property
@@ -161,7 +162,51 @@ class SysRefCapture:
             if preroll.size > _PREROLL_SAMPLES:
                 preroll = preroll[-_PREROLL_SAMPLES:]
             self._seg = [preroll] if preroll.size else []
+            self._segment_preroll_samples = int(preroll.size)
             self._recording = True
+
+    def get_segment_snapshot_from_mic_offset(
+        self, sample_offset: int = 0, max_samples: int | None = None,
+    ) -> np.ndarray | None:
+        """Copy the in-progress sysref tail corresponding to a mic offset.
+
+        ``begin_segment`` may prepend up to 250ms of sysref-only preroll.  Map
+        the mic's recording-relative offset past the actual preroll retained
+        for this segment; the existing ref-cancel path still estimates the
+        remaining device/clock lag.
+        """
+        offset = max(0, int(sample_offset))
+        limit = None if max_samples is None else max(0, int(max_samples))
+        if limit == 0:
+            return np.zeros(0, dtype=np.float32)
+        with self._lock:
+            if not self._recording or not self._seg:
+                return None
+            chunks = list(self._seg)
+            offset += self._segment_preroll_samples
+
+        parts = []
+        position = 0
+        remaining = limit
+        for chunk in chunks:
+            end = position + int(chunk.size)
+            if end > offset:
+                part = chunk[max(0, offset - position):]
+                if remaining is not None:
+                    part = part[:remaining]
+                    remaining -= int(part.size)
+                if part.size:
+                    parts.append(part)
+                if remaining == 0:
+                    break
+            position = end
+        if not parts:
+            return None
+        try:
+            return np.concatenate(parts, axis=0).astype(np.float32, copy=False)
+        except Exception:
+            logger.warning("sysref 实时快照拼接失败", exc_info=True)
+            return None
 
     def end_segment(self) -> np.ndarray | None:
         """录音结束：返回本段 PCM，采集进程继续跑。"""
@@ -169,6 +214,7 @@ class SysRefCapture:
             self._recording = False
             chunks = list(self._seg)
             self._seg = []
+            self._segment_preroll_samples = 0
         if not chunks:
             logger.info("sysref 本段无参考音频，回退原声")
             return None
@@ -192,6 +238,7 @@ class SysRefCapture:
         with self._lock:
             self._recording = False
             self._seg = []
+            self._segment_preroll_samples = 0
         if proc is None:
             self._stop_reader.set()
             return

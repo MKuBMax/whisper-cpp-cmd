@@ -671,6 +671,27 @@ class AudioSource:
                 return None
             return np.concatenate(list(self._buffer), axis=0)
 
+    def get_buffer_from(self, sample_offset: int) -> Optional[np.ndarray]:
+        """Return a copy of the recording buffer after an absolute sample offset.
+
+        Live transcription previews read this snapshot without consuming the
+        audio.  The final stop path still owns and drains the complete buffer.
+        """
+        offset = max(0, int(sample_offset))
+        with self._buffer_lock:
+            if not self._buffer or offset >= self._recorded_samples:
+                return None
+            chunks = []
+            position = 0
+            for chunk in self._buffer:
+                end = position + len(chunk)
+                if end > offset:
+                    chunks.append(chunk[max(0, offset - position):])
+                position = end
+            if not chunks:
+                return None
+            return np.concatenate(chunks, axis=0)
+
     def get_recent_buffer(self, max_seconds: float) -> Optional[np.ndarray]:
         """获取最近一段缓冲音频"""
         with self._buffer_lock:
@@ -691,6 +712,38 @@ class AudioSource:
             return 0.0
         window = audio.astype(np.float32)
         return float(np.sqrt(np.mean(window ** 2)))
+
+    def get_recent_levels(self, count: int = 5, seconds: float = 0.18) -> List[float]:
+        """按时间顺序返回最近一小段音频的分段 RMS，供浮窗波形逐柱显示。
+
+        只从录音 deque 尾部复制需要的样本，避免 60Hz UI 刷新时拼接整段录音。
+        新录音不足 seconds 时在左侧补零，让最新声音从右侧波形柱开始显示。
+        """
+        count = max(1, int(count))
+        target_samples = max(count, int(max(0.0, seconds) * self.config.sample_rate))
+        with self._buffer_lock:
+            if not self._buffer:
+                return [0.0] * count
+            remaining = target_samples
+            recent_chunks = []
+            for chunk in reversed(self._buffer):
+                if remaining <= 0:
+                    break
+                take = min(remaining, len(chunk))
+                if take:
+                    recent_chunks.append(chunk[-take:])
+                    remaining -= take
+
+        if not recent_chunks:
+            return [0.0] * count
+        audio = np.concatenate(list(reversed(recent_chunks))).astype(np.float32, copy=False)
+        if remaining > 0:
+            audio = np.pad(audio, (remaining, 0))
+        windows = np.array_split(audio, count)
+        return [
+            float(np.sqrt(np.mean(window ** 2, dtype=np.float64))) if window.size else 0.0
+            for window in windows
+        ]
 
     def clear_buffer(self) -> None:
         """清空缓冲区"""

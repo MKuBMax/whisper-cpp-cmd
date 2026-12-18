@@ -16,6 +16,7 @@ import uuid
 import http.client
 import mimetypes
 import logging
+import threading
 
 from .dictation_trace import DictationTrace
 from config.paths import logs_dir
@@ -623,6 +624,7 @@ class ModelEngine:
         self._model_name: str = ""
         self._load_config: dict = {}
         self.trace: Optional[DictationTrace] = None
+        self._transcribe_lock = threading.RLock()
     
     @property
     def is_loaded(self) -> bool:
@@ -663,54 +665,57 @@ class ModelEngine:
         Returns:
             是否成功加载
         """
-        logger.info(
-            "模型引擎加载：backend=%s model=%s path=%s",
-            backend,
-            model_name,
-            model_path,
-        )
-        self._load_config = {
-            'model_path': model_path,
-            'model_name': model_name,
-            'backend': backend,
-            **kwargs
-        }
-
-        if backend == 'whisper-cli':
-            self._backend = WhisperCliBackend(
-                cli_path=kwargs.get('cli_path', '/opt/homebrew/bin/whisper-cli'),
-                language=kwargs.get('language', 'zh'),
-                n_threads=kwargs.get('n_threads', 8),
-                transcription_timeout=kwargs.get('transcription_timeout', 120.0),
-                use_vad=kwargs.get('use_vad', False),
-                vad_model=kwargs.get('vad_model', ''),
+        with self._transcribe_lock:
+            logger.info(
+                "模型引擎加载：backend=%s model=%s path=%s",
+                backend,
+                model_name,
+                model_path,
             )
-        else:
-            print(f"❌ 未知后端：{backend}")
+            self._load_config = {
+                'model_path': model_path,
+                'model_name': model_name,
+                'backend': backend,
+                **kwargs
+            }
+
+            if backend == 'whisper-cli':
+                self._backend = WhisperCliBackend(
+                    cli_path=kwargs.get('cli_path', '/opt/homebrew/bin/whisper-cli'),
+                    language=kwargs.get('language', 'zh'),
+                    n_threads=kwargs.get('n_threads', 8),
+                    transcription_timeout=kwargs.get('transcription_timeout', 120.0),
+                    use_vad=kwargs.get('use_vad', False),
+                    vad_model=kwargs.get('vad_model', ''),
+                )
+            else:
+                print(f"❌ 未知后端：{backend}")
+                return False
+
+            if self._backend.load(model_path, **kwargs):
+                self._model_name = model_name
+                return True
+
             return False
-        
-        if self._backend.load(model_path, **kwargs):
-            self._model_name = model_name
-            return True
-        
-        return False
     
     def unload(self) -> None:
         """卸载模型"""
-        if self._backend:
-            logger.info("模型引擎卸载")
-            self._backend.unload()
-            self._model_name = ""
+        with self._transcribe_lock:
+            if self._backend:
+                logger.info("模型引擎卸载")
+                self._backend.unload()
+                self._model_name = ""
 
     def release_resources(self) -> None:
         """释放后端资源，保留重载配置"""
-        if self._backend:
-            logger.info("模型引擎释放资源")
-            releaser = getattr(self._backend, 'release_resources', None)
-            if callable(releaser):
-                releaser()
-            else:
-                self._backend.unload()
+        with self._transcribe_lock:
+            if self._backend:
+                logger.info("模型引擎释放资源")
+                releaser = getattr(self._backend, 'release_resources', None)
+                if callable(releaser):
+                    releaser()
+                else:
+                    self._backend.unload()
 
     def interrupt_backend(self) -> None:
         """强制停止后端进程，供 watchdog 打断卡死的转录调用。
@@ -759,6 +764,10 @@ class ModelEngine:
         Returns:
             转录结果
         """
+        with self._transcribe_lock:
+            return self._transcribe_locked(audio, **kwargs)
+
+    def _transcribe_locked(self, audio: np.ndarray, **kwargs) -> TranscriptionResult:
         if not self.is_loaded:
             return TranscriptionResult(
                 text="",

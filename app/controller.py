@@ -69,6 +69,7 @@ from config.paths import (
 from config.version import APP_VERSION, UPDATE_REPOSITORY
 from core.audio_archive import AudioArchive
 from core.dictation_trace import DictationTrace, read_trace_log_lines
+from core.live_transcription_preview import LiveTranscriptionPreview
 from core.pipeline import Pipeline, PipelineConfig, AudioConfig
 from core.perf_log import append_perf_log, truncate_error
 from core.stats import (
@@ -290,6 +291,7 @@ class VoiceInputApp:
         self._permission_repair_alert_key = None
         self._overlay: RecordingOverlay | None = None
         self._capsule_generation: int = 0  # 单胶囊代次：每次按下自增，旧结果定时凭代次失效
+        self._live_preview: LiveTranscriptionPreview | None = None
         self._model_download = ModelDownload()
         self._model_loader_thread = None
         self._settings_window: SettingsWindowController | None = None
@@ -330,8 +332,10 @@ class VoiceInputApp:
         self.status_bar = StatusBarController.alloc().initWithApp_(self)
         try:
             self._overlay = RecordingOverlay.alloc().init()
-            self._overlay.setLevelProvider_(self._overlay_rms)
+            self._overlay.setLevelProvider_(self._overlay_levels)
             self._overlay.setFollowMouse_(self.settings.overlay_follow_mouse)
+            self._overlay.setCancelHandler_(self._cancel_from_overlay)
+            self._overlay.setFinishHandler_(self._finish_from_overlay)
         except Exception:
             self._logger.exception("录音浮窗构建失败，将禁用")
             self._overlay = None
@@ -983,13 +987,120 @@ class VoiceInputApp:
         if self._overlay is None or not self.settings.show_overlay:
             return
         self._capsule_generation += 1
+        set_generation = getattr(self._overlay, "setPreviewGeneration_", None)
+        if callable(set_generation):
+            AppHelper.callAfter(set_generation, self._capsule_generation)
         AppHelper.callAfter(self._overlay.show)
+
+    def _on_live_preview_text(self, text: str, generation: int) -> None:
+        if (
+            self._overlay is None
+            or not self.settings.show_overlay
+            or generation != self._capsule_generation
+            or self._state not in {"recording", "processing"}
+        ):
+            return
+        AppHelper.callAfter(self._overlay.setPreviewText_, text, generation)
+
+    def _start_live_preview(self) -> None:
+        """Decode completed phrases provisionally; final full-clip decode stays unchanged."""
+        if self.pipeline is None or self._overlay is None or not self.settings.show_overlay:
+            return
+        generation = self._capsule_generation
+        reference_audio_provider = None
+        if getattr(self.settings, "ref_cancel", False):
+            with self._sysref_lock:
+                cap = self._sysref
+                reference_ready = (
+                    cap is not None
+                    and cap.active
+                    and not self._sysref_skip_segment
+                )
+            if reference_ready:
+                reference_audio_provider = self._get_live_sysref_reference
+            else:
+                # Headphones do not create speaker bleed.  Other sysref
+                # failures must keep the preview closed instead of decoding
+                # uncancelled speaker audio.
+                try:
+                    from core.sysref import default_output_device_name, is_headphone_output
+
+                    headphones = is_headphone_output(default_output_device_name())
+                except Exception:
+                    headphones = False
+                if not headphones:
+                    self._on_live_preview_text(
+                        "系统参考音频暂不可用，松键后显示结果", generation,
+                    )
+                    return
+        audio_source = getattr(self.pipeline, "audio_source", None)
+        model_engine = getattr(self.pipeline, "model_engine", None)
+        processor = getattr(self.pipeline, "processor", None)
+        if not all((audio_source, model_engine, processor)) or not callable(
+            getattr(audio_source, "get_buffer_from", None)
+        ):
+            return
+        preview = LiveTranscriptionPreview(
+            audio_source=audio_source,
+            model_engine=model_engine,
+            processor=processor,
+            sample_rate=self.settings.sample_rate,
+            on_text=lambda text: self._on_live_preview_text(text, generation),
+            on_error=lambda message: self._on_live_preview_text(message, generation),
+            reference_audio_provider=reference_audio_provider,
+        )
+        self._live_preview = preview
+        preview.start()
+
+    def _get_live_sysref_reference(
+        self, mic_sample_offset: int, max_samples: int,
+    ):
+        """Return a read-only sysref tail for the current uncommitted mic phrase."""
+        with self._sysref_lock:
+            cap = self._sysref
+            if cap is None or self._sysref_skip_segment or not cap.active:
+                return None
+            return cap.get_segment_snapshot_from_mic_offset(
+                mic_sample_offset,
+                max_samples=max_samples,
+            )
+
+    def _stop_live_preview(self, *, publish_pending: bool = False) -> None:
+        preview = getattr(self, "_live_preview", None)
+        self._live_preview = None
+        if preview is not None:
+            preview.stop(timeout=1.0, publish_pending=publish_pending)
+
+    def _finish_from_overlay(self) -> None:
+        """The pill check button finishes the take like releasing the hotkey."""
+        trace = self._take_active_trace()
+        if trace is None or self._dictation_queue is None:
+            return
+        trace.mark_released()
+        self._dictation_queue.put(("release", trace))
+
+    def _cancel_from_overlay(self) -> None:
+        """The pill close button discards the active take."""
+        trace = self._take_active_trace()
+        if trace is None or self._dictation_queue is None:
+            return
+        trace.mark_released()
+        self._dictation_queue.put(("cancel", trace))
 
     def _capsule_show_busy(self):
         """单胶囊状态机：识别中，常驻直到结果到达。generation 不变，仍是本次录音。"""
         if self._overlay is None or not self.settings.show_overlay:
             return
-        AppHelper.callAfter(self._overlay.show_status, "正在识别…", None, self._capsule_generation)
+        show_processing = getattr(self._overlay, "show_processing", None)
+        if callable(show_processing):
+            AppHelper.callAfter(
+                show_processing, "正在识别…", self._capsule_generation,
+            )
+        else:
+            AppHelper.callAfter(
+                self._overlay.show_status,
+                "正在识别…", None, self._capsule_generation,
+            )
 
     def _capsule_show_result(self, message):
         """单胶囊状态机：结果提示 1 秒后自动熄灭。generation 快照随调用带入 overlay，
@@ -997,6 +1108,18 @@ class VoiceInputApp:
         if self._overlay is None or not self.settings.show_overlay:
             return
         AppHelper.callAfter(self._overlay.show_status, message, 1.0, self._capsule_generation)
+
+    def _capsule_show_final_result(self, message):
+        """Keep final dictation feedback in the expanded pill instead of flashing a blank compact bar."""
+        if self._overlay is None or not self.settings.show_overlay:
+            return
+        show_result = getattr(self._overlay, "show_result_status", None)
+        if callable(show_result):
+            AppHelper.callAfter(
+                show_result, message, 1.3, self._capsule_generation,
+            )
+        else:
+            self._capsule_show_result(message)
 
     def _capsule_hide(self):
         if self._overlay is None:
@@ -1478,15 +1601,14 @@ class VoiceInputApp:
         finally:
             self._pipeline_transitioning = False
 
-    def _overlay_rms(self) -> float:
-        """供浮窗读取当前麦克风电平（RMS）。保持 50ms 窗口以稳定单帧电平；
-        浮窗本身由 60Hz 定时器刷新，采样窗口不限制界面刷新率。"""
+    def _overlay_levels(self):
+        """供浮窗读取最近 180ms 麦克风音频，按时间分成五段 RMS。"""
         if self.pipeline is None:
-            return 0.0
+            return (0.0,) * 5
         try:
-            return self.pipeline.audio_source.get_recent_rms(0.05)
+            return self.pipeline.audio_source.get_recent_levels(count=5, seconds=0.18)
         except Exception:
-            return 0.0
+            return (0.0,) * 5
 
     def toggle_overlay(self):
         self.settings.show_overlay = not self.settings.show_overlay
@@ -1914,6 +2036,8 @@ class VoiceInputApp:
                     self._handle_press(trace)
                 elif kind == "release":
                     self._handle_release(trace)
+                elif kind == "cancel":
+                    self._handle_cancel(trace)
             except Exception as e:
                 self._logger.exception("dictation worker 处理 %s 异常", kind)
                 self._log_perf_failure(trace, "worker_exception", error=str(e))
@@ -1966,6 +2090,7 @@ class VoiceInputApp:
                 self._logger.info("%s 录音开始成功", trace.prefix("recording_start") if trace else "[recording_start]")
                 if not self.pipeline.model_engine.is_loaded:
                     self._start_backend_warmup()
+                self._start_live_preview()
             else:
                 self._stop_sysref_into_pipeline()
                 if self.pipeline.audio_source.virtual_device_suspect:
@@ -2000,6 +2125,7 @@ class VoiceInputApp:
         )
         self._logger.info("%s 按键释放：右Command（worker 处理）", trace.prefix("release") if trace else "[release]")
         if self.pipeline.is_recording:
+            self._stop_live_preview(publish_pending=True)
             self._logger.info("%s 已停止采集，识别前确认后台就绪", trace.prefix("release") if trace else "[release]")
             self._set_state("processing")
             self._capsule_show_busy()
@@ -2011,7 +2137,7 @@ class VoiceInputApp:
             except Exception as e:
                 self._logger.exception("stop_recording 异常")
                 self._log_perf_failure(trace, "release_exception", error=str(e))
-                self._capsule_show_result("识别未完成，请重试")
+                self._capsule_show_final_result("识别未完成，请重试")
                 self._last_result = f"错误：{e}"
                 self._set_state("error")
                 self._refresh_status_bar_details()
@@ -2026,8 +2152,8 @@ class VoiceInputApp:
                            "已复制到剪贴板" if delivery == "copied" else
                            "已发送到输入光标" if delivery == "sent" else
                            "复制失败，可从菜单栏复制最近结果" if result.success else
-                           "录音未完成，请按住快捷键说话")
-                self._capsule_show_result(message)
+                           "识别失败，请重试")
+                self._capsule_show_final_result(message)
             overflow = self.pipeline.audio_source.overflow
             if result.success:
                 no_speech = bool(getattr(result, "no_speech", False))
@@ -2074,6 +2200,40 @@ class VoiceInputApp:
             self.pipeline.trace = None
             self.pipeline.audio_source.trace = None
             self.pipeline.model_engine.trace = None
+
+    def _handle_cancel(self, trace):
+        """Stop capture and discard the take when the floating pill's × is clicked."""
+        self._current_trace = trace
+        self._stop_live_preview()
+        if self.pipeline is None:
+            self._current_trace = None
+            return
+        if not self.pipeline.is_recording:
+            self._current_trace = None
+            return
+
+        self._set_state("processing")
+        try:
+            cancelled = self.pipeline.cancel_recording()
+        except Exception:
+            self._logger.exception("取消录音失败")
+            self._capsule_show_result("取消失败，请松开快捷键")
+            self._set_state("error")
+            self._schedule_idle_release_timer()
+            return
+        else:
+            if cancelled:
+                self._last_result = "已取消"
+                self._capsule_show_result("已取消")
+                self._set_state("idle")
+                self._refresh_status_bar_details()
+                self._schedule_idle_release_timer()
+        finally:
+            self._current_trace = None
+            if self.pipeline is not None:
+                self.pipeline.trace = None
+                self.pipeline.audio_source.trace = None
+                self.pipeline.model_engine.trace = None
 
     def export_diagnostic_report(self, reason: str = "manual"):
         """导出诊断报告（手动触发，主线程执行，worker 卡死时也能跑）。"""
@@ -2429,6 +2589,7 @@ class VoiceInputApp:
             loader.join(timeout=2.0)
         self._shutdown_sysref()
         if self.pipeline:
+            self._stop_live_preview()
             self.pipeline.shutdown()
 
         self._refresh_status_bar_details()
