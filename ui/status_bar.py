@@ -200,7 +200,6 @@ class StatusBarController(NSObject):
         button.setEnabled_(True)
         button.setImagePosition_(AppKit.NSImageOnly)
         button.setImageScaling_(AppKit.NSImageScaleProportionallyDown)
-        button.setToolTip_("语音输入运行中")
         if hasattr(button, "setAccessibilityLabel_"):
             button.setAccessibilityLabel_("WhisperCppCmd")
 
@@ -235,7 +234,6 @@ class StatusBarController(NSObject):
         button = self.status_item.button()
         if button is None:
             return
-        button.setToolTip_(f"语音输入运行中 - {state_text}")
 
         image = self.icons.get(state) or self.icons.get("idle")
 
@@ -342,23 +340,35 @@ class StatusBarController(NSObject):
                 AppKit.NSControlStateValueOn if enabled else AppKit.NSControlStateValueOff
             )
 
-    def setAccessibilityPermission_(self, enabled):
+    def setAccessibilityPermission_(self, status):
         if self.accessibility_permission_item is None:
             return
-        self.accessibility_permission_item.setTitle_(
-            "辅助功能权限：已允许"
-            if enabled
-            else "辅助功能权限：未允许（点击授权）"
-        )
+        title = {
+            "granted": "辅助功能权限：已允许",
+            "needed": "辅助功能权限：尚未允许（打开设置）",
+            "denied": "辅助功能权限：已拒绝（打开设置）",
+            "waiting": "辅助功能权限：等待系统确认…",
+            "restricted": "辅助功能权限：系统限制",
+            "unknown": "辅助功能权限：无法确认（打开设置）",
+        }.get(str(status), "辅助功能权限：无法确认（打开设置）")
+        self.accessibility_permission_item.setTitle_(title)
 
-    def setInputMonitoringPermission_(self, enabled):
+    def setInputMonitoringPermission_(self, status):
         if self.input_monitoring_permission_item is None:
             return
-        self.input_monitoring_permission_item.setTitle_(
-            "输入监控权限：已允许"
-            if enabled
-            else "输入监控权限：未允许（打开设置）"
-        )
+        title = {
+            "granted": "输入监控权限：已允许",
+            "needed": "输入监控权限：尚未允许（打开设置）",
+            "denied": "输入监控权限：已拒绝（打开设置）",
+            "waiting": "输入监控权限：等待系统确认…",
+            "restricted": "输入监控权限：系统限制",
+            "unknown": "输入监控权限：无法确认（打开设置）",
+        }.get(str(status), "输入监控权限：无法确认（打开设置）")
+        self.input_monitoring_permission_item.setTitle_(title)
+
+    def show_permission_request_result(self, result):
+        if self.status_title_item is not None:
+            self.status_title_item.setTitle_(result.message)
 
     def setVad_(self, enabled):
         if self.vad_item is not None:
@@ -560,11 +570,19 @@ class StatusBarController(NSObject):
             self._refresh_audio_archive_menu()
             return
         self.app.refresh_accessibility_permission_status()
-        permissions = self.app.get_permission_status()
+        permissions = self.app.get_permission_details()
+        permission_issue = self.app.get_required_permission_issue(permissions)
+        capture_readiness = self.app.get_microphone_capture_readiness()
         if self.app.pipeline is None:
             self.status_title_item.setTitle_("请先下载或加载模型")
-        elif not all(permissions.get(k) for k in ("microphone", "accessibility")):
-            self.status_title_item.setTitle_("需要允许系统权限")
+        elif permission_issue:
+            self.status_title_item.setTitle_(permission_issue)
+        elif capture_readiness["status"] == "unavailable":
+            self.status_title_item.setTitle_("音频输入设备未就绪")
+        elif capture_readiness["status"] == "preparing":
+            self.status_title_item.setTitle_("正在准备麦克风输入…")
+        elif not self.app._keyboard_listener_is_healthy():
+            self.status_title_item.setTitle_("快捷键监听器未就绪")
         else:
             self.setState_(self.app._state)
 

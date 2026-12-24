@@ -11,6 +11,19 @@
 - 设置页可见时每两秒静默刷新；只有权限变化时才触发监听器协调，不能每次轮询都拆建 event tap。返回应用、打开菜单也重新检查。
 - sysref 启动失败后停止自动重试，页面提示重新检查或重启。主动重新检查或切换参考消除开关可重试。
 
+## 重构阶段一：麦克风闸门与状态分离（2026-12-19）
+
+- 麦克风权限快照保留 `granted / needed / denied / unknown / waiting / restricted`，UI 和轮询不再把状态折叠成布尔值。`unknown` 显示“无法确认”，不冒充拒绝。
+- 系统授权与运行就绪分开：权限行只显示 macOS 授权；音频输入流准备状态单独记录；快捷键 event tap 健康度也单独检查。
+- `_prepare_microphone_capture()` 是 App 层唯一的输入流打开入口。模型加载后的预热和按键路径都会静默检查当前麦克风授权；未确认授权时不调用 `AudioSource.start()`。按键通过 `Pipeline.start_recording(audio_source_prepared=True)` 开始录音，避免 pipeline 再隐式打开设备。
+- 麦克风授权在运行时被明确撤销后，空闲输入流由后台关闭；`unknown` 或 `waiting` 不被当作撤销，不据此关闭现有流。
+- 辅助功能查询为 `unknown` 时，权限菜单显示未知状态，并保留已有 event tap，不因一次查询失败就重建或停止监听器。
+
+## 重构阶段二：明确权限申请结果（2026-12-19）
+
+- `PermissionManager.request()` 返回 `PermissionRequestResult`：包含申请结果、最新 `PermissionState`、是否发起系统提示、是否打开设置、是否仍在等待及错误。`already_granted` 与本次申请后 `granted` 分开；`prompt_started`、`settings_opened` 和 `already_pending` 不再伪装成授权成功/失败布尔值。控制器统一把同一结果发给菜单栏和权限页；异步回调/轮询会把等待结果更新为最终获准、设置已打开或失败。
+- 菜单栏与权限页共用结果消息。权限页按钮按申请方式区分“允许”“打开设置”“申请权限”；输入监控不能显示成直接弹窗授权，受系统限制时按钮显示“系统限制”。非等待反馈显示 8 秒后恢复页面原有提示；异步等待保持到系统状态变化，再显示最终结果 8 秒，避免旧反馈长期遮住当前提示。
+
 ## DEV / 标准版与签名
 
 两者 bundle id、系统授权分别独立；共用配置不意味着共用权限。页面显示当前 App 名称并提供定位当前 App 的操作，修复时只处理该 App 的条目。

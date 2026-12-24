@@ -1,4 +1,5 @@
 """One native window for setup, readiness and everyday preferences."""
+import time
 import AppKit
 import objc
 from Foundation import NSObject, NSTimer, NSBundle
@@ -15,6 +16,8 @@ class DashboardWindowController(NSObject):
         self._permission_buttons = {}
         self._model_names = []
         self._permission_timer = None
+        self._permission_request_result = None
+        self._permission_request_result_expires_at = None
         return self
 
     @objc.python_method
@@ -79,7 +82,8 @@ class DashboardWindowController(NSObject):
             self._label(title, 34, y + 15, 225)
             self._label(detail, 34, y - 7, 330, size=11, secondary=True)
             self._permission_status_labels[key] = self._label("检查中", 350, y + 9, 125, size=12, secondary=True)
-            button = self._button("允许", "openPermission:", 478, y + 3, 112)
+            button = self._button("检查中…", "openPermission:", 478, y + 3, 112)
+            button.setEnabled_(False)
             button.setIdentifier_(key)
             self._permission_buttons[key] = button
         self._permission_hint = self._label("DEV 与正式版分别授权；只需为当前应用操作。", 34, 116, 550, size=12, secondary=True)
@@ -96,8 +100,10 @@ class DashboardWindowController(NSObject):
         settings = self.app.settings
         hotkeys = {o["value"]: o["title"] for o in self.app._get_hotkey_options()}
         self._instruction.setStringValue_(f"按住{hotkeys.get(settings.hotkey, chr(8984))} 说话，松开后自动输入。")
-        permissions = self.app.get_permission_status()
-        self._last_permission_snapshot = permissions
+        permissions = self.app.get_permission_details()
+        self._last_permission_snapshot = {
+            key: state.status for key, state in permissions.items()
+        }
         self.update_permission_status(permissions)
         names = sorted(settings.list_available_models())
         if names != self._model_names or self._model.numberOfItems() == 0:
@@ -115,6 +121,7 @@ class DashboardWindowController(NSObject):
         self._download_button.setEnabled_(downloader.active or (not busy and not active))
         pipeline = self.app.pipeline
         model_ready = bool(pipeline and pipeline.is_initialized and not self.app._model_setup_required)
+        microphone_capture = self.app.get_microphone_capture_readiness()
         if downloader.message:
             self._model_detail.setStringValue_(downloader.message)
         elif model_ready:
@@ -125,22 +132,26 @@ class DashboardWindowController(NSObject):
             state = "正在加载模型…"
         elif not model_ready:
             state = "下载或选择一个模型，即可开始设置"
-        elif not all(permissions.get(k) for k in ("microphone", "accessibility")):
-            state = "还需要允许下方系统权限"
+        elif (permission_issue := self.app.get_required_permission_issue(permissions)):
+            state = permission_issue
+        elif microphone_capture["status"] == "preparing":
+            state = "正在准备麦克风输入…"
+        elif microphone_capture["status"] == "unavailable":
+            state = "麦克风权限已允许，但音频输入设备未就绪"
         elif not self.app._keyboard_listener_is_healthy():
-            state = "快捷键尚未就绪，请检查系统权限"
+            state = "辅助功能已允许，但快捷键监听器未就绪"
         else:
             state = {"recording": "正在听你说话…", "processing": "正在识别…", "paused": "已暂停，可从菜单栏恢复", "error": "上次录音未完成，请重试"}.get(self.app._state, "已就绪 · 随时按住快捷键开始")
         self._status.setStringValue_(state)
 
     @objc.python_method
     def update_permission_status(self, statuses):
-        details = self.app.get_permission_details()
+        details = statuses or self.app.get_permission_details()
         for key, label in self._permission_status_labels.items():
             state = details[key]
             label.setStringValue_(state.label)
             button = self._permission_buttons[key]
-            button.setTitle_(state.action)
+            button.setTitle_(state.action_for(key))
             button.setEnabled_(state.status not in {"granted", "waiting", "restricted"})
         if getattr(self.app, "_sysref_start_failed", False):
             hint = "系统参考采集未启动；授权后请重新检查，必要时重启当前 App。"
@@ -148,11 +159,40 @@ class DashboardWindowController(NSObject):
             hint = "系统参考消除待授权；普通听写可用。授权后返回此页检查。"
         else:
             hint = "DEV 与正式版分别授权；只需为当前应用操作。"
+        result = self._permission_request_result
+        if result is not None:
+            current_state = details.get(result.permission)
+            if (current_state is None
+                    or (result.outcome in {"already_granted", "granted"}
+                        and not current_state.granted)):
+                self._permission_request_result = None
+                self._permission_request_result_expires_at = None
+            else:
+                was_pending = result.pending
+                result = result.with_latest_state(current_state)
+                now = time.monotonic()
+                if was_pending and not result.pending:
+                    self._permission_request_result_expires_at = now + 8.0
+                expires_at = self._permission_request_result_expires_at
+                if not result.pending and expires_at is not None and now >= expires_at:
+                    self._permission_request_result = None
+                    self._permission_request_result_expires_at = None
+                else:
+                    self._permission_request_result = result
+                    hint = result.message
         self._permission_hint.setStringValue_(hint)
+
+    @objc.python_method
+    def show_permission_request_result(self, result):
+        self._permission_request_result = result
+        self._permission_request_result_expires_at = (
+            None if result.pending else time.monotonic() + 8.0
+        )
+        if self.window is not None and self.window.isVisible():
+            self.refresh()
 
     def openPermission_(self, sender):
         self.app.request_permission(str(sender.identifier()))
-        self.refresh()
 
     def refreshPermissions_(self, sender):
         self.app._sysref_start_failed = False

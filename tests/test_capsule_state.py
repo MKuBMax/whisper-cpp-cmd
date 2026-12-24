@@ -1,6 +1,7 @@
 """单胶囊控制流：按下即 show，松开 busy→结果，开关关闭不碰浮窗。"""
 
 import logging
+import threading
 from types import SimpleNamespace
 
 from PyObjCTools import AppHelper
@@ -42,6 +43,16 @@ def _make_capsule_app(monkeypatch, show_overlay=True, state="idle"):
     app._log_perf = lambda *_a, **_k: None
     app._schedule_idle_release_timer = lambda: None
     app._has_microphone_permission = lambda: True
+    app.get_permission_details = lambda: {
+        "microphone": SimpleNamespace(status="needed", granted=False),
+    }
+    app._microphone_capture_lock = threading.Lock()
+    app._microphone_prepare_operation_lock = threading.Lock()
+    app._microphone_capture_status = "not_checked"
+    app._microphone_capture_detail = ""
+    app._microphone_preparation_thread = None
+    app._last_microphone_permission_status = None
+    app._prepare_microphone_capture = lambda _pipeline: True
     app.pipeline = object()
     app.copy_text = lambda text: True
     monkeypatch.setattr(AppHelper, "callAfter", lambda fn, *args: fn(*args))
@@ -60,7 +71,7 @@ class _RecordingPipeline:
         self.trace = None
         self.starts = 0
 
-    def start_recording(self):
+    def start_recording(self, *, audio_source_prepared=False):
         self.starts += 1
         self.is_recording = True
         return True

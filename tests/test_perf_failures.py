@@ -2,6 +2,7 @@
 
 import json
 import logging
+import threading
 from types import SimpleNamespace
 
 from PyObjCTools import AppHelper
@@ -30,6 +31,16 @@ def _make_app(monkeypatch, tmp_path):
     app._start_sysref = lambda: None
     app._stop_sysref_into_pipeline = lambda: None
     app._has_microphone_permission = lambda: True
+    app.get_permission_details = lambda: {
+        "microphone": SimpleNamespace(status="needed", granted=False),
+    }
+    app._microphone_capture_lock = threading.Lock()
+    app._microphone_prepare_operation_lock = threading.Lock()
+    app._microphone_capture_status = "not_checked"
+    app._microphone_capture_detail = ""
+    app._microphone_preparation_thread = None
+    app._last_microphone_permission_status = None
+    app._prepare_microphone_capture = lambda _pipeline: True
     app.open_dashboard = lambda: None
     monkeypatch.setattr(AppHelper, "callAfter", lambda fn, *args: fn(*args))
     return app
@@ -79,7 +90,7 @@ def test_press_recording_start_failure_logs_failure(monkeypatch, tmp_path):
         is_recording=False,
         is_initialized=True,
         trace=None,
-        start_recording=lambda: False,
+        start_recording=lambda *, audio_source_prepared=False: False,
         audio_source=SimpleNamespace(trace=None, virtual_device_suspect=False),
         model_engine=SimpleNamespace(trace=None, is_loaded=True),
     )

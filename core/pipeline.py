@@ -189,20 +189,21 @@ class Pipeline:
         """音频流数据回调 - 始终收集到音频源缓冲"""
         pass
 
-    def start_recording(self) -> bool:
-        """开始录音"""
+    def start_recording(self, *, audio_source_prepared: bool = False) -> bool:
+        """开始录音；App 层可在完成权限闸门后传入已准备好的音频流。"""
         if not self._is_initialized:
             return False
         
         trace = self.trace
         if isinstance(trace, DictationTrace):
             logger.info("%s pipeline.start_recording begin", trace.prefix("pipeline"))
-        if not self.audio_source.start(self.config.audio.device_name):
+        if not audio_source_prepared and not self.audio_source.start(self.config.audio.device_name):
             return False
         
         logger.info("开始录音")
         self.clipboard.capture_target()
-        self.audio_source.start_recording()
+        if not self.audio_source.start_recording():
+            return False
         self.recorder.start()
         if isinstance(trace, DictationTrace):
             logger.info("%s pipeline.start_recording done", trace.prefix("pipeline"))

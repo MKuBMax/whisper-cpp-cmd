@@ -19,7 +19,14 @@ import AppKit
 from Foundation import NSObject
 from PyObjCTools import AppHelper
 
-from app.permissions import PermissionManager, Quartz, _IOHID_REQUEST_ACCESS
+from app.permissions import (
+    PermissionManager,
+    PermissionRequestEffect,
+    PermissionRequestResult,
+    PermissionState,
+    Quartz,
+    _IOHID_REQUEST_ACCESS,
+)
 
 @contextmanager
 def _empty_pynput_keycode_context():
@@ -285,10 +292,16 @@ class VoiceInputApp:
         self._main_thread_healthy_streak: int = 0
         self._sleep_wake_observer = None
         self._signal_pump: _SignalPump | None = None
-        # None 表示尚未完成首次检查；后续状态只以当前进程的 AX 查询结果为准。
+        # 监听器的授权闸门缓存；权限 UI 始终使用 PermissionState，查询未知时保留上次闸门状态。
         self._accessibility_trusted: bool | None = None
         self._input_monitoring_trusted: bool | None = None
         self._permission_repair_alert_key = None
+        self._microphone_capture_lock = threading.Lock()
+        self._microphone_prepare_operation_lock = threading.Lock()
+        self._microphone_capture_status = "not_checked"
+        self._microphone_capture_detail = ""
+        self._microphone_preparation_thread: threading.Thread | None = None
+        self._last_microphone_permission_status: str | None = None
         self._overlay: RecordingOverlay | None = None
         self._capsule_generation: int = 0  # 单胶囊代次：每次按下自增，旧结果定时凭代次失效
         self._live_preview: LiveTranscriptionPreview | None = None
@@ -660,8 +673,12 @@ class VoiceInputApp:
     def show_onboarding_if_needed(self) -> None:
         self._check_accessibility_permission()
         permissions = self.get_permission_status()
+        required_granted = all(
+            permissions.get(key) in (True, "granted")
+            for key in ("microphone", "accessibility")
+        )
         if (not self.settings.onboarding_completed or not self.settings.model_exists()
-                or not all(permissions.get(k) for k in ("microphone", "accessibility"))):
+                or not required_granted):
             self.open_onboarding()
 
     def _check_for_updates_if_due(self) -> None:
@@ -884,9 +901,13 @@ class VoiceInputApp:
         self._cancel_error_reset_timer()
         self._cancel_idle_release_timer()
 
-        if self.pipeline:
-            self.pipeline.shutdown()
-            self.pipeline = None
+        with self._microphone_prepare_operation_lock:
+            if self.pipeline:
+                self.pipeline.shutdown()
+                self.pipeline = None
+        with self._microphone_capture_lock:
+            self._microphone_capture_status = "not_checked"
+            self._microphone_capture_detail = ""
 
         if not self._create_pipeline():
             self._model_setup_required = True
@@ -900,13 +921,15 @@ class VoiceInputApp:
             return False
         self._backend_released = False
         self._model_setup_required = False
-        # 开头预热：pipeline 建好后立即 open 音频流，流保持 active 空转。
-        # 回调在非录音态直接丢弃，开销约一个 block（16ms）；按下时 start_recording
-        # 只翻 _is_recording 开关，首帧零延迟，解决一按就说丢开头词。
-        try:
-            self.pipeline.audio_source.start(self.settings.audio_device_name)
-        except Exception:
-            self._logger.warning("音频流预热失败，按下时重建", exc_info=True)
+        # 只有 TCC 明确报告麦克风已允许，才打开 PortAudio 输入流。
+        # 保留启动预热以保护首词延迟；未授权时绝不尝试打开设备。
+        if self._has_microphone_permission():
+            self._last_microphone_permission_status = "granted"
+            self._prepare_microphone_capture(self.pipeline, allow_transition=True)
+        else:
+            microphone = self.get_permission_details()["microphone"]
+            self._last_microphone_permission_status = microphone.status
+            self._set_microphone_capture_permission_gate(microphone)
         self._set_state("paused" if self._paused else "idle")
         self._refresh_status_bar_details()
         self._refresh_status_bar_dynamic_details()
@@ -1193,29 +1216,160 @@ class VoiceInputApp:
             self._permission_manager = manager
         return manager
 
-    def get_permission_details(self):
+    def get_permission_details(self) -> dict[str, PermissionState]:
         return self._permissions().refresh()
+
+    def get_required_permission_issue(
+        self, states: dict[str, PermissionState] | None = None
+    ) -> str | None:
+        states = states or self.get_permission_details()
+        statuses = {states[key].status for key in ("microphone", "accessibility")}
+        if "unknown" in statuses:
+            return "无法确认必需权限状态"
+        if "waiting" in statuses:
+            return "等待系统授权"
+        if "restricted" in statuses:
+            return "系统限制了必需权限"
+        if "denied" in statuses:
+            return "必需权限已拒绝，请打开设置"
+        if "needed" in statuses:
+            return "还需要允许下方系统权限"
+        return None
+
+    def get_microphone_capture_readiness(self) -> dict[str, str | bool]:
+        """音频设备打开结果，与 macOS 麦克风授权状态分开报告。"""
+        with self._microphone_capture_lock:
+            return {
+                "status": self._microphone_capture_status,
+                "detail": self._microphone_capture_detail,
+                "ready": self._microphone_capture_status == "ready",
+            }
+
+    def _set_microphone_capture_readiness(self, status: str, detail: str = "") -> None:
+        with self._microphone_capture_lock:
+            self._microphone_capture_status = status
+            self._microphone_capture_detail = detail
+
+    def _set_microphone_capture_permission_gate(self, permission: PermissionState) -> None:
+        status = {
+            "unknown": "permission_unknown",
+            "waiting": "permission_pending",
+        }.get(permission.status, "blocked")
+        self._set_microphone_capture_readiness(status, permission.status)
+
+    def _prepare_microphone_capture(self, pipeline=None, *, allow_transition: bool = False) -> bool:
+        """打开输入流；所有进入此方法的路径都先通过 TCC 麦克风授权闸门。"""
+        with self._microphone_prepare_operation_lock:
+            pipeline = pipeline or self.pipeline
+            if pipeline is None or pipeline is not self.pipeline:
+                return False
+            if self._pipeline_transitioning and not allow_transition:
+                self._set_microphone_capture_readiness("not_checked", "流水线正在切换")
+                return False
+
+            if not self._has_microphone_permission():
+                permission = self.get_permission_details()["microphone"]
+                self._set_microphone_capture_permission_gate(permission)
+                return False
+
+            self._set_microphone_capture_readiness("preparing")
+            try:
+                ready = bool(pipeline.audio_source.start(self.settings.audio_device_name))
+            except Exception as exc:
+                self._logger.warning("麦克风输入流准备失败：%s", exc, exc_info=True)
+                ready = False
+            if ready:
+                if not self._has_microphone_permission():
+                    permission_after_open = self.get_permission_details()["microphone"]
+                    if permission_after_open.status in {"needed", "denied", "restricted"}:
+                        pipeline.audio_source.stop()
+                        self._logger.warning(
+                            "打开麦克风流后授权状态变为 %s，已释放输入流",
+                            permission_after_open.status,
+                        )
+                    else:
+                        self._logger.warning(
+                            "打开麦克风流后的授权状态无法确认：%s；本次不开始录音",
+                            permission_after_open.status,
+                        )
+                    self._set_microphone_capture_permission_gate(permission_after_open)
+                    return False
+                self._set_microphone_capture_readiness("ready")
+                self._logger.info("麦克风输入流已准备：permission=granted")
+            else:
+                self._set_microphone_capture_readiness("unavailable", "音频输入设备无法打开")
+                self._logger.warning("麦克风已授权，但音频输入流未能打开")
+            return ready
+
+    def _schedule_microphone_capture_preparation(self) -> None:
+        """用户在系统设置授予麦克风后，后台恢复首词预热。"""
+        pipeline = self.pipeline
+        if not self._is_running or pipeline is None or self._pipeline_transitioning:
+            return
+        permission = self._permissions().refresh()["microphone"]
+        if not permission.granted:
+            self._set_microphone_capture_permission_gate(permission)
+            return
+
+        with self._microphone_capture_lock:
+            if (pipeline is not self.pipeline or self._pipeline_transitioning
+                    or self._microphone_capture_status in {"ready", "preparing"}):
+                return
+            thread = self._microphone_preparation_thread
+            if thread is not None and thread.is_alive():
+                return
+
+            def prepare():
+                try:
+                    self._prepare_microphone_capture(pipeline)
+                finally:
+                    with self._microphone_capture_lock:
+                        if self._microphone_preparation_thread is threading.current_thread():
+                            self._microphone_preparation_thread = None
+
+            self._microphone_capture_status = "preparing"
+            self._microphone_capture_detail = ""
+            thread = threading.Thread(target=prepare, name="MicrophonePrewarm", daemon=True)
+            self._microphone_preparation_thread = thread
+            thread.start()
+
+    def _schedule_unauthorized_microphone_close(self, pipeline) -> None:
+        """TCC 授权被撤销后后台释放空闲输入流，不阻塞 AppKit 主线程。"""
+        def close_if_still_unauthorized():
+            with self._microphone_prepare_operation_lock:
+                if pipeline is not self.pipeline or pipeline.is_recording:
+                    return
+                permission = self._permissions().refresh()["microphone"]
+                if permission.status not in {"needed", "denied", "restricted"}:
+                    return
+                pipeline.audio_source.stop()
+
+        threading.Thread(
+            target=close_if_still_unauthorized,
+            name="MicrophonePermissionClose",
+            daemon=True,
+        ).start()
 
     def _has_accessibility_permission(self, prompt=False):
         return self._permissions()._has_accessibility_permission(prompt=prompt)
 
-    def _set_accessibility_permission_status(self, trusted: bool):
+    def _set_accessibility_permission_status(self, status: str):
         if self.status_bar is None:
             return
         # 权限检查发生在主线程（启动、菜单回调、NSTimer tick）。这里直接更新，
         # 避免 callAfter 排队造成菜单短暂显示旧的“已允许”状态。
         if threading.current_thread() is threading.main_thread():
-            self.status_bar.setAccessibilityPermission_(bool(trusted))
+            self.status_bar.setAccessibilityPermission_(str(status))
         else:
-            AppHelper.callAfter(self.status_bar.setAccessibilityPermission_, bool(trusted))
+            AppHelper.callAfter(self.status_bar.setAccessibilityPermission_, str(status))
 
-    def _set_input_monitoring_permission_status(self, trusted: bool):
+    def _set_input_monitoring_permission_status(self, status: str):
         if self.status_bar is None:
             return
         if threading.current_thread() is threading.main_thread():
-            self.status_bar.setInputMonitoringPermission_(bool(trusted))
+            self.status_bar.setInputMonitoringPermission_(str(status))
         else:
-            AppHelper.callAfter(self.status_bar.setInputMonitoringPermission_, bool(trusted))
+            AppHelper.callAfter(self.status_bar.setInputMonitoringPermission_, str(status))
 
     def _has_input_monitoring_permission(self, prompt=False):
         return self._permissions()._has_input_monitoring_permission(prompt=prompt)
@@ -1224,7 +1378,7 @@ class VoiceInputApp:
     def _has_microphone_permission(self):
         return self._permissions()._has_microphone_permission()
 
-    def _request_microphone_permission(self):
+    def _request_microphone_permission(self) -> PermissionRequestEffect:
         return self._permissions()._request_microphone_permission()
 
     def _open_input_monitoring_settings(self):
@@ -1236,13 +1390,28 @@ class VoiceInputApp:
     def _open_accessibility_settings(self):
         return self._permissions()._open_accessibility_settings()
 
-    def get_permission_status(self) -> dict[str, bool]:
-        return {key: state.granted for key, state in self.get_permission_details().items()}
+    def get_permission_status(self) -> dict[str, str]:
+        """返回原始授权状态；调用方不能把 denied/unknown/needed 折叠成布尔值。"""
+        return {key: state.status for key, state in self.get_permission_details().items()}
 
-    def request_permission(self, permission: str) -> bool:
-        return self._permissions().request(str(permission or ""))
+    def request_permission(self, permission: str) -> PermissionRequestResult:
+        result = self._permissions().request(str(permission or ""))
+        self._present_permission_request_result(result)
+        return result
 
-    def check_input_monitoring_permission(self):
+    def _present_permission_request_result(self, result: PermissionRequestResult) -> None:
+        """Send the same permission outcome to the menu and permission window."""
+        status_bar = getattr(self, "status_bar", None)
+        present_in_status_bar = getattr(status_bar, "show_permission_request_result", None)
+        if callable(present_in_status_bar):
+            present_in_status_bar(result)
+
+        dashboard = getattr(self, "_dashboard_window", None)
+        present_in_dashboard = getattr(dashboard, "show_permission_request_result", None)
+        if callable(present_in_dashboard):
+            present_in_dashboard(result)
+
+    def check_input_monitoring_permission(self) -> PermissionRequestResult:
         """菜单与权限页使用相同的请求入口。"""
         return self.request_permission("input_monitoring")
 
@@ -1276,12 +1445,14 @@ class VoiceInputApp:
             return
 
         missing = []
-        accessibility_trusted = getattr(self, "_accessibility_trusted", False)
-        input_monitoring_trusted = getattr(self, "_input_monitoring_trusted", False)
+        accessibility = self.get_permission_details()["accessibility"]
+        accessibility_trusted = accessibility.granted
         listener_exists = getattr(self, "listener", None) is not None
         listener_healthy = self._keyboard_listener_is_healthy() if listener_exists else True
 
-        if not accessibility_trusted:
+        if accessibility.status == "unknown":
+            missing.append("辅助功能权限状态无法确认")
+        elif not accessibility_trusted:
             missing.append("辅助功能权限")
         # 当前 macOS 在辅助功能已授权时可以让 pynput 的 event tap 工作；
         # 单独的输入监控未授权只有在它同时造成监听器异常时才需要弹出修复指引。
@@ -1302,7 +1473,7 @@ class VoiceInputApp:
         )
         onboarding = getattr(self, "_onboarding_window", None)
         if onboarding is not None:
-            onboarding.update_permission_status(self.get_permission_status())
+            onboarding.update_permission_status(self.get_permission_details())
 
     def _stop_keyboard_listener(self):
         previous = self.listener
@@ -1358,28 +1529,34 @@ class VoiceInputApp:
             getattr(self.listener, "_loop", None) is not None,
         )
 
-    def _check_accessibility_permission(self, *, request_prompt: bool = False, trusted=None) -> bool:
-        """检查当前进程权限，并同步菜单栏状态。
+    def _check_accessibility_permission(self, *, trusted=None) -> bool:
+        """更新系统权限状态，并单独协调依赖辅助功能权限的监听器。"""
+        states = self._permissions().refresh()
+        accessibility_state = states["accessibility"]
+        input_monitoring_state = states["input_monitoring"]
+        previous_accessibility_trusted = getattr(self, "_accessibility_trusted", None)
+        accessibility_probe = (
+            bool(trusted)
+            if trusted is not None
+            else self._has_accessibility_permission(prompt=False)
+        )
+        input_monitoring_probe = self._has_input_monitoring_permission(prompt=False)
 
-        ``AXIsProcessTrustedWithOptions`` 的 prompt 是异步提示，返回值仍代表
-        调用当下的状态，所以这里允许复用已经完成的静默检查结果，避免一次
-        启动检查触发多次系统调用。
-        """
-        if trusted is None:
-            trusted = self._has_accessibility_permission(prompt=False)
-        accessibility_trusted = bool(trusted)
-        input_monitoring_trusted = self._has_input_monitoring_permission(prompt=False)
-        previous_accessibility_trusted = getattr(self, "_accessibility_trusted", None) is True
+        if accessibility_state.status == "unknown":
+            accessibility_trusted = previous_accessibility_trusted
+        else:
+            accessibility_trusted = accessibility_probe
 
-        if not accessibility_trusted and request_prompt:
-            self._logger.info("请求 macOS 辅助功能授权引导")
-            accessibility_trusted = bool(self._has_accessibility_permission(prompt=True))
+        input_monitoring_trusted = (
+            input_monitoring_probe
+            if input_monitoring_state.status != "unknown"
+            else getattr(self, "_input_monitoring_trusted", None)
+        )
 
         self._accessibility_trusted = accessibility_trusted
         self._input_monitoring_trusted = input_monitoring_trusted
-        self._set_accessibility_permission_status(accessibility_trusted)
-        self._set_input_monitoring_permission_status(input_monitoring_trusted)
-        trusted = accessibility_trusted
+        self._set_accessibility_permission_status(accessibility_state.status)
+        self._set_input_monitoring_permission_status(input_monitoring_state.status)
 
         # 授权发生在 App 已经运行之后：重新创建 event tap，避免旧监听器仍停留
         # 在“未受信任”状态。启动阶段 listener 尚未创建，不会重复启动。
@@ -1393,35 +1570,44 @@ class VoiceInputApp:
             )
         ):
             self._restart_keyboard_listener()
-        elif not accessibility_trusted and getattr(self, "listener", None) is not None:
+        elif (accessibility_state.status in {"needed", "denied", "restricted"}
+              and not accessibility_trusted
+              and getattr(self, "listener", None) is not None):
             self._stop_keyboard_listener()
 
         if getattr(self, "_is_running", False) and getattr(self, "listener", None) is not None:
             self._show_permission_repair_guidance()
 
-        return trusted
+        return bool(accessibility_trusted)
 
     def _print_permission_guidance_if_needed(self):
         # 每次启动都做静默检查。权限引导由常驻欢迎页负责，不再额外弹出
         # 一次性 App Alert 或触发“前往后结束”的临时流程。
-        trusted = self._check_accessibility_permission()
-        if trusted:
+        self._check_accessibility_permission()
+        states = self.get_permission_details()
+        accessibility = states["accessibility"]
+        input_monitoring = states["input_monitoring"]
+        if accessibility.granted:
             return
 
-        if not self._accessibility_trusted:
+        if accessibility.status == "unknown":
+            self._logger.warning("无法确认辅助功能权限：不推断为已拒绝或未允许")
+            return
+        if accessibility.status in {"needed", "denied", "restricted"}:
             self._logger.warning("缺少辅助功能权限：右 Command 热键监听将不可用")
-        if not self._input_monitoring_trusted:
+        if input_monitoring.status == "unknown":
+            self._logger.info("无法确认输入监控权限；辅助功能权限仍是当前监听器的主要门槛")
+        elif not input_monitoring.granted:
             self._logger.info("输入监控尚未单独授权：当前右 Command 监听仍由辅助功能权限提供")
 
-        if not self._accessibility_trusted:
+        if accessibility.status in {"needed", "denied", "restricted"}:
             print("⚠️  当前 App 未获得辅助功能权限，右 Command 热键不会生效")
-        if not self._accessibility_trusted:
             print("   请在「系统设置 → 隐私与安全性 → 辅助功能」允许当前正在运行的 App")
-        if not self._input_monitoring_trusted:
+        if input_monitoring.status in {"needed", "denied"}:
             print("   可在「系统设置 → 隐私与安全性 → 输入监控」单独允许当前正在运行的 App")
         print("   请在欢迎页点击对应权限行的“打开设置”；授权后页面会自动刷新")
 
-    def check_accessibility_permission(self):
+    def check_accessibility_permission(self) -> PermissionRequestResult:
         """由菜单栏状态项触发：重新检查并打开系统授权页面。"""
         return self.request_permission("accessibility")
 
@@ -1432,6 +1618,19 @@ class VoiceInputApp:
     def refresh_accessibility_permission_status(self):
         """菜单打开时静默刷新权限状态，不主动弹出系统授权引导。"""
         self._check_accessibility_permission()
+        completed_request_result = self._permissions().take_completed_request_result()
+        microphone = self.get_permission_details()["microphone"]
+        previous_microphone_status = self._last_microphone_permission_status
+        self._last_microphone_permission_status = microphone.status
+        if microphone.granted:
+            if previous_microphone_status != "granted":
+                self._schedule_microphone_capture_preparation()
+        else:
+            self._set_microphone_capture_permission_gate(microphone)
+            if (previous_microphone_status == "granted" and self.pipeline is not None
+                    and not self.pipeline.is_recording
+                    and microphone.status in {"needed", "denied", "restricted"}):
+                self._schedule_unauthorized_microphone_close(self.pipeline)
         if getattr(self, "pipeline", None) is not None:
             if self._permissions().screen_capture_granted():
                 self._ensure_sysref_running()
@@ -1442,7 +1641,9 @@ class VoiceInputApp:
             dashboard.refresh()
         onboarding = getattr(self, "_onboarding_window", None)
         if onboarding is not None:
-            onboarding.update_permission_status(self.get_permission_status())
+            onboarding.update_permission_status(self.get_permission_details())
+        if completed_request_result is not None:
+            self._present_permission_request_result(completed_request_result)
 
     def _schedule_error_reset(self):
         self._error_reset_timer = threading.Timer(1.5, self._reset_error_state_if_needed)
@@ -2056,12 +2257,57 @@ class VoiceInputApp:
             AppHelper.callAfter(self._refresh_status_bar_details)
             return
         if not self._has_microphone_permission():
+            microphone = self.get_permission_details()["microphone"]
             self._current_trace = None
-            self._last_result = "请先在权限页允许麦克风"
-            self._logger.info("录音未启动：当前 App 未获得麦克风权限")
+            microphone_was_granted = self._last_microphone_permission_status == "granted"
+            messages = {
+                "needed": "请先在权限页允许麦克风",
+                "denied": "麦克风权限已拒绝，请在权限页打开系统设置",
+                "waiting": "正在等待系统确认麦克风权限",
+                "restricted": "麦克风权限受到系统限制",
+                "unknown": "无法确认麦克风权限，请在权限页重新检查",
+            }
+            self._last_result = messages.get(microphone.status, "麦克风权限尚未就绪")
+            self._set_microphone_capture_permission_gate(microphone)
+            self._last_microphone_permission_status = microphone.status
+            if (microphone_was_granted and not self.pipeline.is_recording
+                    and microphone.status in {"needed", "denied", "restricted"}):
+                self._schedule_unauthorized_microphone_close(self.pipeline)
+            self._logger.info(
+                "录音未启动：麦克风授权状态=%s，未打开音频输入流",
+                microphone.status,
+            )
             self._log_perf_failure(trace, "mic_permission", error=self._last_result)
             AppHelper.callAfter(self.open_dashboard)
             self._capsule_show_result(self._last_result)
+            return
+        self._last_microphone_permission_status = "granted"
+        if not self._prepare_microphone_capture(self.pipeline):
+            self._current_trace = None
+            if not self._has_microphone_permission():
+                microphone = self.get_permission_details()["microphone"]
+                microphone_was_granted = self._last_microphone_permission_status == "granted"
+                self._last_microphone_permission_status = microphone.status
+                self._set_microphone_capture_permission_gate(microphone)
+                if (microphone_was_granted and not self.pipeline.is_recording
+                        and microphone.status in {"needed", "denied", "restricted"}):
+                    self._schedule_unauthorized_microphone_close(self.pipeline)
+                messages = {
+                    "needed": "请先在权限页允许麦克风",
+                    "denied": "麦克风权限已拒绝，请在权限页打开系统设置",
+                    "waiting": "正在等待系统确认麦克风权限",
+                    "restricted": "麦克风权限受到系统限制",
+                    "unknown": "无法确认麦克风权限，请在权限页重新检查",
+                }
+                self._last_result = messages.get(microphone.status, "麦克风权限尚未就绪")
+                self._log_perf_failure(trace, "mic_permission", error=self._last_result)
+            else:
+                self._last_result = "麦克风权限已允许，但音频输入设备未就绪"
+                self._logger.warning("录音未启动：mic permission=granted，capture readiness=unavailable")
+                self._log_perf_failure(trace, "recording_start_failed", error=self._last_result)
+            AppHelper.callAfter(self.open_dashboard)
+            self._capsule_show_result(self._last_result)
+            self._set_state("error")
             return
         self.pipeline.trace = trace
         self.pipeline.audio_source.trace = trace
@@ -2078,7 +2324,7 @@ class VoiceInputApp:
         self._logger.info("%s 按键按下：右Command（worker 处理）", trace.prefix("press") if trace else "[press]")
         if not self.pipeline.is_recording:
             self._start_sysref()
-            if self.pipeline.start_recording():
+            if self.pipeline.start_recording(audio_source_prepared=True):
                 self._backend_released = False
                 # 单胶囊：按下即 show，不等首帧。开头 90ms 由流预热兜住。
                 self._set_state("recording")
@@ -2092,6 +2338,7 @@ class VoiceInputApp:
                     self._start_backend_warmup()
                 self._start_live_preview()
             else:
+                self._set_microphone_capture_readiness("unavailable", "录音流启动失败")
                 self._stop_sysref_into_pipeline()
                 if self.pipeline.audio_source.virtual_device_suspect:
                     self._last_result = "音频卡死，疑似虚拟声卡(向日葵等)；建议退出虚拟声卡或重启 coreaudiod"

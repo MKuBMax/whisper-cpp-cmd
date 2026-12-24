@@ -8,6 +8,17 @@ from app import controller
 from app.controller import VoiceInputApp
 
 
+def _permission_states(accessibility="granted", input_monitoring="needed"):
+    return {
+        "accessibility": types.SimpleNamespace(
+            status=accessibility, granted=accessibility == "granted"
+        ),
+        "input_monitoring": types.SimpleNamespace(
+            status=input_monitoring, granted=input_monitoring == "granted"
+        ),
+    }
+
+
 def test_startup_permission_guidance_checks_without_prompt(monkeypatch):
     app = VoiceInputApp.__new__(VoiceInputApp)
     app._logger = logging.getLogger(__name__)
@@ -99,7 +110,8 @@ def test_microphone_permission_request_uses_class_method_with_block_metadata(mon
         lambda callback: (refreshed.append(True), callback()),
     )
 
-    assert app._request_microphone_permission() is False
+    result = app._request_microphone_permission()
+    assert result.prompt_started is True
     assert len(callbacks) == 1
     assert metadata and metadata[0][0:2] == (
         b"AVAudioApplication",
@@ -179,6 +191,9 @@ def test_permission_transition_restarts_listener(monkeypatch):
     app._is_running = True
     app._accessibility_trusted = False
     app._input_monitoring_trusted = True
+    app._permissions = lambda: types.SimpleNamespace(
+        refresh=lambda: _permission_states("granted", "granted")
+    )
 
     class FakeListener:
         instances = []
@@ -218,6 +233,9 @@ def test_optional_input_monitoring_does_not_block_accessibility(monkeypatch):
     app = VoiceInputApp.__new__(VoiceInputApp)
     app._logger = logging.getLogger(__name__)
     app.status_bar = None
+    app._permissions = lambda: types.SimpleNamespace(
+        refresh=lambda: _permission_states("granted", "needed")
+    )
     monkeypatch.setattr(app, "_has_accessibility_permission", lambda prompt=False: True)
     monkeypatch.setattr(app, "_has_input_monitoring_permission", lambda prompt=False: False)
 
@@ -230,12 +248,18 @@ def test_input_monitoring_action_opens_settings_when_request_has_no_ui(monkeypat
     app = VoiceInputApp.__new__(VoiceInputApp)
     app._logger = logging.getLogger(__name__)
     app.status_bar = None
+    app.refresh_accessibility_permission_status = lambda: None
     opened = []
     manager = app._permissions()
     monkeypatch.setattr(manager, "_has_input_monitoring_permission", lambda prompt=False: False)
-    monkeypatch.setattr(manager, "_open_input_monitoring_settings", lambda: opened.append(True))
+    def open_settings():
+        opened.append(True)
+        return True
+    monkeypatch.setattr(manager, "_open_input_monitoring_settings", open_settings)
 
-    assert app.check_input_monitoring_permission() is False
+    result = app.check_input_monitoring_permission()
+    assert result.outcome == "settings_opened"
+    assert result.opened_system_settings is True
     assert opened == [True]
 
 
@@ -247,6 +271,9 @@ def test_permission_repair_guidance_does_not_show_modal_alert(monkeypatch, caplo
     app._input_monitoring_trusted = False
     app.listener = None
     app._permission_repair_alert_key = None
+    app.get_permission_details = lambda: {
+        "accessibility": types.SimpleNamespace(status="unknown", granted=False)
+    }
     class ExplodingAlertFactory:
         def __call__(self, *_args, **_kwargs):
             raise AssertionError("权限异常不应再创建一次性 NSAlert")
