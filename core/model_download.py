@@ -8,7 +8,7 @@ import ssl
 import time
 import urllib.request
 
-RECOMMENDED_MODEL = "large-v3-turbo-q5_0"
+RECOMMENDED_MODEL = "large-v3-turbo"
 MODEL_URL = f"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{RECOMMENDED_MODEL}.bin"
 
 

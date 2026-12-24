@@ -11,7 +11,7 @@ WhisperCppCmd 是一个 macOS 本地语音输入菜单栏 App，使用 Python + 
 5. 使用 OpenCC 做简繁归一。
 6. 经过保守的空录音保护后写入 history.json，并把性能记录追加到 perf.jsonl。
 
-模型位于 models/，当前包含 large-v3、large-v3-turbo 和 q5_0 等变体。
+模型位于 models/，当前保留 large-v3 和 large-v3-turbo。
 
 ## 核心代码区域
 

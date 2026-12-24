@@ -25,7 +25,7 @@ WhisperCppCmd 是一个本地优先的 macOS 菜单栏语音输入工具。
 当前提供 Apple Silicon（arm64）测试版，可在 [Releases](https://github.com/MKuBMax/whisper-cpp-cmd/releases) 下载。
 
 1. 将 `WhisperCppCmd.app` 拖到“应用程序”文件夹并启动。
-2. 在欢迎窗口点击“下载推荐模型”，等待 `large-v3-turbo-q5_0` 下载完成。模型保存在：
+2. 在欢迎窗口点击“下载推荐模型”，等待 `large-v3-turbo` 下载完成。模型保存在：
 
    ```text
    ~/Library/Application Support/WhisperCppCmd/models/

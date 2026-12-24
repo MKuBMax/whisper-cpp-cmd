@@ -29,7 +29,7 @@
 - [Handy](https://github.com/cjpais/Handy)：参考其单一任务、离线识别、按住录音与模型管理的产品组织方式。保留本项目既有隔离音频采集，不引入 Tauri/Rust 重写。
 - [VoiceInk](https://github.com/Beingpax/VoiceInk)：参考原生 macOS 语音输入及权限设置的呈现方式。不引入云端文本增强、多模式或订阅功能。
 - [PyObjC 原生 App 示例](https://github.com/ronaldoussoren/pyobjc/tree/main/pyobjc-framework-Cocoa/Examples)：使用 AppKit 生命周期、NSWindow、NSMenu、NSStatusItem；窗口不使用模态事件循环。
-- [模型来源](https://huggingface.co/ggerganov/whisper.cpp)：推荐 `large-v3-turbo-q5_0`，现有 large-v3 文件仍可使用。
+- [模型来源](https://huggingface.co/ggerganov/whisper.cpp)：推荐 `large-v3-turbo`。2026-12-24 本机基准比较后移除 `large-v3-turbo-q5_0`；它相对 turbo 的速度优势很小，文字与标点指标接近。
 
 ## 保留边界与需实测项目
 

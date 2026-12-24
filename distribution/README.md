@@ -10,7 +10,7 @@
 
    ~/Library/Application Support/WhisperCppCmd/models/
 
-   默认模型名是 ggml-large-v3.bin。文件名需要与模型名一致，例如 ggml-large-v3-turbo-q5_0.bin 也可以，但需要在 config.json 中把 current_model 改成 large-v3-turbo-q5_0。
+   默认模型名是 ggml-large-v3.bin。文件名需要与模型名一致，例如 ggml-large-v3-turbo.bin 也可以，但需要在 config.json 中把 current_model 改成 large-v3-turbo。
 4. 双击 WhisperCppCmd.app。首次启动会显示向导；模型尚未放入时 App 仍会留在菜单栏，不会直接退出。
 5. 放入模型后，在菜单栏选择「切换模型 → 重新加载当前模型」。App 也会检查“麦克风”“辅助功能”和“输入监控”权限；若右 Command 无反应，分别确认系统设置中 WhisperCppCmd.app 的两项键盘权限已打开，或点击菜单栏中的“输入监控权限：未允许（打开设置）”直接进入对应页面。若状态异常，App 会弹出手动清理旧条目并重新添加当前 App 的操作指引。
 6. 可以在「打开设置…」管理更新检查等应用选项；「统计面板…」只读取本地性能日志。
