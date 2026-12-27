@@ -3,8 +3,9 @@
 
 裸源码运行（run_dev.sh / pytest）把配置、模型和日志放在仓库根目录。
 py2app standalone 正式包和本地 DEV alias 包都把可变数据放到用户的
-``~/Library/Application Support/WhisperCppCmd``，两者共用同一套数据，
-DEV 的 bundle 身份仅用于系统授权隔离。
+``~/Library/Application Support/CmdTalk``，两者共用同一套数据，
+DEV 的 bundle 身份仅用于系统授权隔离。首次启动时会把旧的
+``WhisperCppCmd`` 数据目录原子迁移到新目录，并保留旧路径兼容链接。
 """
 
 from __future__ import annotations
@@ -15,11 +16,14 @@ import sys
 from typing import Optional
 
 
-APP_NAME = "WhisperCppCmd"
-DEV_APP_NAME = "WhisperCppCmdDev"
-DEV_BUNDLE_ID = "com.mkbm.whispercppcmd.dev"
-DATA_DIR_ENV = "WHISPER_CPP_CMD_DATA_DIR"
-CLI_PATH_ENV = "WHISPER_CPP_CMD_WHISPER_CLI"
+APP_NAME = "CmdTalk"
+DEV_APP_NAME = "CmdTalkDev"
+DEV_BUNDLE_ID = "com.mkbm.cmdtalk.dev"
+LEGACY_DATA_DIR_NAME = "WhisperCppCmd"
+DATA_DIR_ENV = "CMDTALK_DATA_DIR"
+LEGACY_DATA_DIR_ENV = "WHISPER_CPP_CMD_DATA_DIR"
+CLI_PATH_ENV = "CMDTALK_WHISPER_CLI"
+LEGACY_CLI_PATH_ENV = "WHISPER_CPP_CMD_WHISPER_CLI"
 
 
 def project_root() -> str:
@@ -89,12 +93,45 @@ def is_dev_bundle() -> bool:
 
 def runtime_root() -> str:
     """返回可写运行时数据根目录。"""
-    override = os.environ.get(DATA_DIR_ENV)
+    override = os.environ.get(DATA_DIR_ENV) or os.environ.get(LEGACY_DATA_DIR_ENV)
     if override:
         return os.path.abspath(os.path.expanduser(override))
     if is_standalone_bundle() or is_dev_bundle():
-        return os.path.expanduser(os.path.join("~/Library/Application Support", APP_NAME))
+        return _bundle_data_root()
     return project_root()
+
+
+def _bundle_data_root() -> str:
+    """返回 CmdTalk 数据目录，并在需要时迁移旧版目录。
+
+    rename 在同一卷上是原子的；旧路径随后作为相对 symlink 保留，便于尚未
+    更新的 WhisperCppCmd 安装继续读取同一份配置和模型。
+    """
+    support_dir = os.path.expanduser("~/Library/Application Support")
+    current = os.path.join(support_dir, APP_NAME)
+    legacy = os.path.join(support_dir, LEGACY_DATA_DIR_NAME)
+    if os.path.lexists(current):
+        return current
+    if not os.path.isdir(legacy) or os.path.islink(legacy):
+        return current
+
+    try:
+        os.rename(legacy, current)
+    except OSError:
+        # 新路径不可创建时继续使用现有数据，不能让升级导致设置丢失。
+        return legacy
+
+    try:
+        os.symlink(APP_NAME, legacy, target_is_directory=True)
+    except OSError:
+        # 若兼容链接无法创建，尽量恢复旧路径并继续使用它，避免旧安装
+        # 因一次目录迁移而失去模型和配置。
+        try:
+            os.rename(current, legacy)
+            return legacy
+        except OSError:
+            pass
+    return current
 
 
 def logs_dir() -> str:
@@ -143,7 +180,7 @@ def app_executable() -> Optional[str]:
 
     alias 和 standalone 都会设置 ``RESOURCEPATH``；区别只在资源布局，
     因此登录启动需要的可执行文件路径可以共用这条解析逻辑。
-    DEV 包的可执行文件名为 WhisperCppCmdDev，正式包为 WhisperCppCmd，
+    DEV 包的可执行文件名为 CmdTalkDev，正式包为 CmdTalk，
     按 bundle 实际名称解析，避免 DEV 误报正式版路径。
     """
     resource_dir = _bundle_resource_path()
@@ -168,7 +205,7 @@ def bundled_whisper_cli_path() -> Optional[str]:
 
 def default_whisper_cli_path() -> str:
     """按「显式环境变量 → App 内置 → 常见本机安装」顺序找 whisper-cli。"""
-    override = os.environ.get(CLI_PATH_ENV)
+    override = os.environ.get(CLI_PATH_ENV) or os.environ.get(LEGACY_CLI_PATH_ENV)
     if override:
         return os.path.abspath(os.path.expanduser(override))
 

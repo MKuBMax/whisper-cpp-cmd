@@ -1,6 +1,6 @@
 # GUI 子进程 UTF-8 坑
 
-WhisperCppCmd 是从 LaunchServices 启动的 py2app GUI，通常没有 TTY。在这种环境里，subprocess.run(..., text=True) 的默认解码可能退化为 ASCII。
+CmdTalk 是从 LaunchServices 启动的 py2app GUI，通常没有 TTY。在这种环境里，subprocess.run(..., text=True) 的默认解码可能退化为 ASCII。
 
 只要子进程输出包含中文设备名、中文命令行或中文剪贴板内容，就可能触发 UnicodeDecodeError。很多调用被 broad except 吞掉后，会表现为功能静默失效。
 

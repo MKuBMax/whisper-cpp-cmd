@@ -26,7 +26,7 @@ def test_perf_logged_defaults_false():
 
 def test_read_trace_log_lines_filters_by_trace_id(tmp_path, monkeypatch):
     monkeypatch.setattr("core.dictation_trace.logs_dir", lambda: str(tmp_path))
-    (tmp_path / "whisper-cpp-cmd.log").write_text(
+    (tmp_path / "cmdtalk.log").write_text(
         "\n".join(
             [
                 "2026-12-09 14:33:20,100 INFO [T] x: [dictation:aaa11111 press +0.1ms]",
@@ -49,8 +49,8 @@ def test_read_trace_log_lines_filters_by_trace_id(tmp_path, monkeypatch):
 
 def test_read_trace_log_lines_caps_and_falls_back_to_rotation(tmp_path, monkeypatch):
     monkeypatch.setattr("core.dictation_trace.logs_dir", lambda: str(tmp_path))
-    (tmp_path / "whisper-cpp-cmd.log").write_text("current log only\n", encoding="utf-8")
-    (tmp_path / "whisper-cpp-cmd.log.1").write_text(
+    (tmp_path / "cmdtalk.log").write_text("current log only\n", encoding="utf-8")
+    (tmp_path / "cmdtalk.log.1").write_text(
         "\n".join(f"[dictation:ccc33333 line {i} +{i}.0ms]" for i in range(60)) + "\n",
         encoding="utf-8",
     )

@@ -17,11 +17,11 @@ case "$APP_PID" in
     ''|*[!0-9]*) exit 2 ;;
 esac
 case "$CURRENT_APP" in
-    /*/WhisperCppCmd.app) ;;
+    /*/CmdTalk.app) ;;
     *) exit 3 ;;
 esac
 case "$STAGED_APP" in
-    /*/WhisperCppCmd-*-staged.app) ;;
+    /*/CmdTalk-*-staged.app) ;;
     *) exit 4 ;;
 esac
 
@@ -30,8 +30,8 @@ if [ ! -d "$CURRENT_APP" ] || [ -L "$CURRENT_APP" ] || \
     exit 5
 fi
 
-CURRENT_EXECUTABLE="$CURRENT_APP/Contents/MacOS/WhisperCppCmd"
-STAGED_EXECUTABLE="$STAGED_APP/Contents/MacOS/WhisperCppCmd"
+CURRENT_EXECUTABLE="$CURRENT_APP/Contents/MacOS/CmdTalk"
+STAGED_EXECUTABLE="$STAGED_APP/Contents/MacOS/CmdTalk"
 if [ ! -x "$CURRENT_EXECUTABLE" ] || [ ! -x "$STAGED_EXECUTABLE" ]; then
     exit 5
 fi
@@ -39,7 +39,7 @@ fi
 process_matches_current_app() {
     kill -0 "$APP_PID" 2>/dev/null || return 1
     # 仅凭 kill -0 有 PID 重用风险；macOS 的 ps 可读到完整 command line，
-    # 因而在替换前确认这个 PID 确实仍是当前 WhisperCppCmd bundle。
+    # 因而在替换前确认这个 PID 确实仍是当前 CmdTalk bundle。
     local command_line
     command_line="$(ps -p "$APP_PID" -o command= 2>/dev/null || true)"
     case "$command_line" in
@@ -71,8 +71,8 @@ validate_bundle_identity() {
         "$app_path/Contents/Info.plist" 2>/dev/null)" || return 1
     bundle_executable="$(plutil -extract CFBundleExecutable raw -o - \
         "$app_path/Contents/Info.plist" 2>/dev/null)" || return 1
-    [ "$bundle_id" = "com.mkbm.whispercppcmd" ] || return 1
-    [ "$bundle_executable" = "WhisperCppCmd" ] || return 1
+    [ "$bundle_id" = "com.mkbm.cmdtalk" ] || return 1
+    [ "$bundle_executable" = "CmdTalk" ] || return 1
 }
 
 # Python 校验后 helper 再确认一次 bundle 身份，防止 staged 路径在两个

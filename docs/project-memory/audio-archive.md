@@ -10,4 +10,4 @@
 - App Support 中的归档目录和文件设为当前用户可读写。菜单栏“最近语音记录”子菜单列出最新条目；选择条目可分别试听原始音频、送入引擎的音频和 VAD 后音频，并查看识别文字。子菜单底部可以在 Finder 中打开目录并手动删除记录。
 - 归档失败只记录 warning，不阻止识别。
 
-默认 DEV App 和正式 App 的目录为 `~/Library/Application Support/WhisperCppCmd/audio-recordings/`；使用 `WHISPER_CPP_CMD_DATA_DIR` 时跟随该数据根目录。
+默认 DEV App 和正式 App 的目录为 `~/Library/Application Support/CmdTalk/audio-recordings/`；使用 `CMDTALK_DATA_DIR` 时跟随该数据根目录。

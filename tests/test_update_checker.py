@@ -54,8 +54,8 @@ def test_find_macos_asset():
         "",
         "",
         assets=(
-            ReleaseAsset("WhisperCppCmd-macOS-x86_64.zip", "https://github.com/a/b"),
-            ReleaseAsset("WhisperCppCmd-macOS-arm64.zip", "https://github.com/a/c"),
+            ReleaseAsset("CmdTalk-macOS-x86_64.zip", "https://github.com/a/b"),
+            ReleaseAsset("CmdTalk-macOS-arm64.zip", "https://github.com/a/c"),
         ),
     )
 
@@ -89,8 +89,8 @@ def test_parse_code_signature_supports_developer_id_and_adhoc():
 
 
 def test_verify_app_signature_requires_developer_id_authority(monkeypatch, tmp_path):
-    app = tmp_path / "WhisperCppCmd.app"
-    executable = app / "Contents" / "MacOS" / "WhisperCppCmd"
+    app = tmp_path / "CmdTalk.app"
+    executable = app / "Contents" / "MacOS" / "CmdTalk"
     executable.parent.mkdir(parents=True)
     executable.write_text("#!/bin/sh\n", encoding="utf-8")
     executable.chmod(0o755)
@@ -105,7 +105,7 @@ def test_verify_app_signature_requires_developer_id_authority(monkeypatch, tmp_p
             args,
             0,
             stdout="Authority=Apple Development: Example (TEAM123)\n"
-            "Identifier=com.mkbm.whispercppcmd\n"
+            "Identifier=com.mkbm.cmdtalk\n"
             "TeamIdentifier=TEAM123\n",
             stderr="",
         )
@@ -134,7 +134,7 @@ def test_fetch_latest_release_rejects_oversize_metadata(monkeypatch):
 
 def _release_zip(
     *,
-    member_name: str = "WhisperCppCmd-macOS-arm64/WhisperCppCmd.app/Contents/Info.plist",
+    member_name: str = "CmdTalk-macOS-arm64/CmdTalk.app/Contents/Info.plist",
     symlink_name: str = "",
     symlink_target: str = "",
 ):
@@ -144,13 +144,13 @@ def _release_zip(
             member_name,
             plistlib.dumps(
                 {
-                    "CFBundleIdentifier": "com.mkbm.whispercppcmd",
-                    "CFBundleExecutable": "WhisperCppCmd",
+                    "CFBundleIdentifier": "com.mkbm.cmdtalk",
+                    "CFBundleExecutable": "CmdTalk",
                 }
             ),
         )
         executable = zipfile.ZipInfo(
-            "WhisperCppCmd-macOS-arm64/WhisperCppCmd.app/Contents/MacOS/WhisperCppCmd"
+            "CmdTalk-macOS-arm64/CmdTalk.app/Contents/MacOS/CmdTalk"
         )
         executable.external_attr = (stat.S_IFREG | 0o755) << 16
         archive.writestr(executable, b"#!/bin/sh\n")
@@ -187,7 +187,7 @@ def test_stage_release_app_extracts_only_safe_members_and_preserves_executable_b
         (1, 2, 3),
         "",
         "",
-        assets=(ReleaseAsset("WhisperCppCmd-macOS-arm64.zip", "https://github.com/a/b.zip"),),
+        assets=(ReleaseAsset("CmdTalk-macOS-arm64.zip", "https://github.com/a/b.zip"),),
     )
     monkeypatch.setattr(
         update_checker,
@@ -202,19 +202,19 @@ def test_stage_release_app_extracts_only_safe_members_and_preserves_executable_b
 
     staged = update_checker.stage_release_app(release, str(tmp_path / "updates"))
 
-    assert staged.endswith("WhisperCppCmd-v1.2.3-staged.app")
-    assert os.access(os.path.join(staged, "Contents/MacOS/WhisperCppCmd"), os.X_OK)
+    assert staged.endswith("CmdTalk-v1.2.3-staged.app")
+    assert os.access(os.path.join(staged, "Contents/MacOS/CmdTalk"), os.X_OK)
 
 
 def test_stage_release_app_preserves_safe_relative_symlinks(monkeypatch, tmp_path):
-    symlink_name = "WhisperCppCmd-macOS-arm64/WhisperCppCmd.app/Contents/MacOS/link"
-    payload = _release_zip(symlink_name=symlink_name, symlink_target="WhisperCppCmd")
+    symlink_name = "CmdTalk-macOS-arm64/CmdTalk.app/Contents/MacOS/link"
+    payload = _release_zip(symlink_name=symlink_name, symlink_target="CmdTalk")
     release = ReleaseInfo(
         "v1.2.3",
         (1, 2, 3),
         "",
         "",
-        assets=(ReleaseAsset("WhisperCppCmd-macOS-arm64.zip", "https://github.com/a/b.zip"),),
+        assets=(ReleaseAsset("CmdTalk-macOS-arm64.zip", "https://github.com/a/b.zip"),),
     )
     monkeypatch.setattr(
         update_checker,
@@ -231,18 +231,18 @@ def test_stage_release_app_preserves_safe_relative_symlinks(monkeypatch, tmp_pat
 
     link_path = os.path.join(staged, "Contents", "MacOS", "link")
     assert os.path.islink(link_path)
-    assert os.readlink(link_path) == "WhisperCppCmd"
+    assert os.readlink(link_path) == "CmdTalk"
 
 
 def test_stage_release_app_ignores_ditto_appledouble_metadata(monkeypatch, tmp_path):
     raw = io.BytesIO(_release_zip())
     with zipfile.ZipFile(raw, "a") as archive:
         archive.writestr(
-            "__MACOSX/WhisperCppCmd-macOS-arm64/WhisperCppCmd.app/Contents/Info.plist",
+            "__MACOSX/CmdTalk-macOS-arm64/CmdTalk.app/Contents/Info.plist",
             plistlib.dumps({"CFBundleIdentifier": "not-the-app"}),
         )
         archive.writestr(
-            "__MACOSX/WhisperCppCmd-macOS-arm64/WhisperCppCmd.app/Contents/MacOS/WhisperCppCmd",
+            "__MACOSX/CmdTalk-macOS-arm64/CmdTalk.app/Contents/MacOS/CmdTalk",
             b"not an executable",
         )
     payload = raw.getvalue()
@@ -251,7 +251,7 @@ def test_stage_release_app_ignores_ditto_appledouble_metadata(monkeypatch, tmp_p
         (1, 2, 3),
         "",
         "",
-        assets=(ReleaseAsset("WhisperCppCmd-macOS-arm64.zip", "https://github.com/a/b.zip"),),
+        assets=(ReleaseAsset("CmdTalk-macOS-arm64.zip", "https://github.com/a/b.zip"),),
     )
     monkeypatch.setattr(
         update_checker,
@@ -266,7 +266,7 @@ def test_stage_release_app_ignores_ditto_appledouble_metadata(monkeypatch, tmp_p
 
     staged = update_checker.stage_release_app(release, str(tmp_path / "updates"))
 
-    assert staged.endswith("WhisperCppCmd-v1.2.3-staged.app")
+    assert staged.endswith("CmdTalk-v1.2.3-staged.app")
     assert not os.path.exists(os.path.join(os.path.dirname(staged), "__MACOSX"))
 
 
@@ -276,7 +276,7 @@ def test_stage_release_app_rejects_redirect_outside_trusted_hosts(monkeypatch, t
         (1, 2, 3),
         "",
         "",
-        assets=(ReleaseAsset("WhisperCppCmd-macOS-arm64.zip", "https://github.com/a/b.zip"),),
+        assets=(ReleaseAsset("CmdTalk-macOS-arm64.zip", "https://github.com/a/b.zip"),),
     )
     monkeypatch.setattr(
         update_checker,
@@ -290,7 +290,7 @@ def test_stage_release_app_rejects_redirect_outside_trusted_hosts(monkeypatch, t
 
 @pytest.mark.parametrize(
     "member_name",
-    ["../escape", "\\\\escape", "/absolute", "WhisperCppCmd-macOS-arm64/../escape"],
+    ["../escape", "\\\\escape", "/absolute", "CmdTalk-macOS-arm64/../escape"],
 )
 def test_stage_release_app_rejects_unsafe_zip_paths(monkeypatch, tmp_path, member_name):
     payload = _release_zip(member_name=member_name)
@@ -299,7 +299,7 @@ def test_stage_release_app_rejects_unsafe_zip_paths(monkeypatch, tmp_path, membe
         (1, 2, 3),
         "",
         "",
-        assets=(ReleaseAsset("WhisperCppCmd-macOS-arm64.zip", "https://github.com/a/b.zip"),),
+        assets=(ReleaseAsset("CmdTalk-macOS-arm64.zip", "https://github.com/a/b.zip"),),
     )
     monkeypatch.setattr(
         update_checker,
@@ -313,7 +313,7 @@ def test_stage_release_app_rejects_unsafe_zip_paths(monkeypatch, tmp_path, membe
 
 def test_stage_release_app_rejects_unsafe_zip_symlink_targets(monkeypatch, tmp_path):
     payload = _release_zip(
-        symlink_name="WhisperCppCmd-macOS-arm64/WhisperCppCmd.app/Contents/MacOS/link",
+        symlink_name="CmdTalk-macOS-arm64/CmdTalk.app/Contents/MacOS/link",
         symlink_target="/tmp/escape",
     )
     release = ReleaseInfo(
@@ -321,7 +321,7 @@ def test_stage_release_app_rejects_unsafe_zip_symlink_targets(monkeypatch, tmp_p
         (1, 2, 3),
         "",
         "",
-        assets=(ReleaseAsset("WhisperCppCmd-macOS-arm64.zip", "https://github.com/a/b.zip"),),
+        assets=(ReleaseAsset("CmdTalk-macOS-arm64.zip", "https://github.com/a/b.zip"),),
     )
     monkeypatch.setattr(
         update_checker,
@@ -335,7 +335,7 @@ def test_stage_release_app_rejects_unsafe_zip_symlink_targets(monkeypatch, tmp_p
 
 def test_cleanup_staged_app_is_scoped_to_updater_directory(tmp_path):
     updates = tmp_path / "updates"
-    staged = updates / "WhisperCppCmd-v1.2.3-staged.app"
+    staged = updates / "CmdTalk-v1.2.3-staged.app"
     staged.mkdir(parents=True)
     (staged / "marker").write_text("x", encoding="utf-8")
 

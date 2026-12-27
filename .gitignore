@@ -7,7 +7,9 @@ __pycache__/
 core/sysref_capture
 models/*.bin
 !models/ggml-silero-v6.2.0.bin
+CmdTalk.app/
 WhisperCppCmd.app/
+WhisperCppCmdDev.app/
 build/dev/
 .py2app-build-dev/
 .py2app-dist-dev/

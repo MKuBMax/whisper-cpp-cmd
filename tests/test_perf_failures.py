@@ -151,7 +151,7 @@ def test_perf_detail_falls_back_to_trace_id_for_legacy_records(tmp_path, monkeyp
     from app.controller import VoiceInputApp
     from core.audio_archive import AudioArchive
 
-    monkeypatch.setenv("WHISPER_CPP_CMD_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("CMDTALK_DATA_DIR", str(tmp_path / "data"))
     app = VoiceInputApp.__new__(VoiceInputApp)
     app._logger = logging.getLogger("test")
     app._perf_log_path = str(tmp_path / "perf.jsonl")

@@ -8,27 +8,27 @@
 DEV 进程验证：
 
 ~~~sh
-pgrep -fl 'WhisperCppCmdDev.app/Contents/MacOS/WhisperCppCmdDev'
+pgrep -fl 'CmdTalkDev.app/Contents/MacOS/CmdTalkDev'
 ~~~
 
 正式版进程验证：
 
 ~~~sh
-pgrep -fl '/Applications/WhisperCppCmd.app/Contents/MacOS/WhisperCppCmd'
+pgrep -fl '/Applications/CmdTalk.app/Contents/MacOS/CmdTalk'
 ~~~
 
 两者默认共用日志目录，查看应用日志：
 
 ~~~sh
-tail -n 80 "$HOME/Library/Application Support/WhisperCppCmd/logs/whisper-cpp-cmd.log"
+tail -n 80 "$HOME/Library/Application Support/CmdTalk/logs/cmdtalk.log"
 ~~~
 
 启动异常时，查看启动器输出与 Python 异常：
 
 ~~~sh
-tail -n 80 "$HOME/Library/Application Support/WhisperCppCmd/logs/app-launcher.log"
+tail -n 80 "$HOME/Library/Application Support/CmdTalk/logs/app-launcher.log"
 ~~~
 
-以上是默认数据目录；显式设置 `WHISPER_CPP_CMD_DATA_DIR` 时，日志位于该目录的 `logs/` 下。
+以上是默认数据目录；显式设置 `CMDTALK_DATA_DIR` 时，日志位于该目录的 `logs/` 下。旧环境变量 `WHISPER_CPP_CMD_DATA_DIR` 仍兼容。
 
 当前版本的进程应持续存活，应用日志中本次启动的时间段应出现“应用已启动，进入事件循环”；不要把共用日志里旧版本或上次启动的记录当作本次成功。只看到进程短暂存在，或在模型加载完成前检查，都不能算重启成功。

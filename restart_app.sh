@@ -1,11 +1,12 @@
 #!/bin/bash
-# 重启 standalone WhisperCppCmd.app。
+# 重启 standalone CmdTalk.app。
 # 默认启动 /Applications 中由 ship_app.sh 替换安装的包。
 # 用法：bash restart_app.sh [app_path]
 set -uo pipefail
-INSTALLED_APP="/Applications/WhisperCppCmd.app"
+PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
+INSTALLED_APP="/Applications/CmdTalk.app"
 APP="${1:-$INSTALLED_APP}"
-MATCH="${APP}/Contents/MacOS/WhisperCppCmd"
+MATCH="${APP}/Contents/MacOS/CmdTalk"
 
 if [ ! -x "$MATCH" ]; then
   echo "❌ 找不到可启动的 App：$APP" >&2

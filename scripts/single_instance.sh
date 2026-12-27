@@ -5,8 +5,10 @@
 #   停掉两个 App 的现存进程。停不掉返回非零，调用方必须阻止新实例启动。
 set -euo pipefail
 
-FORMAL_MATCH="/Applications/WhisperCppCmd.app/Contents/MacOS/WhisperCppCmd"
-DEV_MATCH="WhisperCppCmdDev.app/Contents/MacOS/WhisperCppCmdDev"
+FORMAL_MATCH="/Applications/CmdTalk.app/Contents/MacOS/CmdTalk"
+DEV_MATCH="CmdTalkDev.app/Contents/MacOS/CmdTalkDev"
+LEGACY_FORMAL_MATCH="/Applications/WhisperCppCmd.app/Contents/MacOS/WhisperCppCmd"
+LEGACY_DEV_MATCH="WhisperCppCmdDev.app/Contents/MacOS/WhisperCppCmdDev"
 
 stop_match() {
   local match="$1"
@@ -37,7 +39,7 @@ stop_match() {
 }
 
 failed=0
-for match in "$FORMAL_MATCH" "$DEV_MATCH"; do
+for match in "$FORMAL_MATCH" "$DEV_MATCH" "$LEGACY_FORMAL_MATCH" "$LEGACY_DEV_MATCH"; do
   if ! stop_match "$match"; then
     failed=1
   fi

@@ -1,4 +1,4 @@
-WhisperCppCmd 分发包内置了 whisper.cpp / ggml 的 arm64 二进制运行时。
+CmdTalk 分发包内置了 whisper.cpp / ggml 的 arm64 二进制运行时。
 
 上游项目：
 - whisper.cpp: https://github.com/ggml-org/whisper.cpp
@@ -6,7 +6,7 @@ WhisperCppCmd 分发包内置了 whisper.cpp / ggml 的 arm64 二进制运行时
 
 这些上游项目使用 MIT License。对应的上游许可证和版权信息以发布版本仓库为准。
 
-WhisperCppCmd 还使用 Silero VAD 模型：
+CmdTalk 还使用 Silero VAD 模型：
 - 模型文件：models/ggml-silero-v6.2.0.bin
 - 来源：https://huggingface.co/ggml-org/whisper-vad
 - 许可证：MIT License

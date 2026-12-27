@@ -1,6 +1,6 @@
-# WhisperCppCmd
+# CmdTalk
 
-WhisperCppCmd 是一个本地优先的 macOS 菜单栏语音输入工具。
+CmdTalk 是一个本地优先的 macOS 菜单栏语音输入工具。
 
 按住右 Command 键说话，松开后自动转写，并把文字输入到录音开始时的光标位置。
 没有可编辑光标时，文字会保留在剪贴板，并在屏幕上短暂提示。
@@ -24,11 +24,11 @@ WhisperCppCmd 是一个本地优先的 macOS 菜单栏语音输入工具。
 
 当前提供 Apple Silicon（arm64）测试版，可在 [Releases](https://github.com/MKuBMax/whisper-cpp-cmd/releases) 下载。
 
-1. 将 `WhisperCppCmd.app` 拖到“应用程序”文件夹并启动。
+1. 将 `CmdTalk.app` 拖到“应用程序”文件夹并启动。
 2. 在欢迎窗口点击“下载推荐模型”，等待 `large-v3-turbo` 下载完成。模型保存在：
 
    ```text
-   ~/Library/Application Support/WhisperCppCmd/models/
+   ~/Library/Application Support/CmdTalk/models/
    ```
 
    也可以把其他 whisper.cpp GGML 模型放入这个目录后在窗口或菜单栏切换。
@@ -51,7 +51,7 @@ WhisperCppCmd 是一个本地优先的 macOS 菜单栏语音输入工具。
 
 首次开启“系统音频参考消除”时，还需要允许屏幕录制权限。系统音频参考只抓系统输出声音，不录画面，用于抵消扬声器串入麦克风的音乐。
 
-如果右 Command 没有反应，请在“系统设置 → 隐私与安全性”中确认当前的 `WhisperCppCmd.app` 已获得辅助功能权限；系统若单独要求输入监控，再按窗口提示开启。菜单栏和主窗口中的权限状态可以帮助确认当前授权情况。
+如果右 Command 没有反应，请在“系统设置 → 隐私与安全性”中确认当前的 `CmdTalk.app` 已获得辅助功能权限；系统若单独要求输入监控，再按窗口提示开启。菜单栏和主窗口中的权限状态可以帮助确认当前授权情况。
 
 默认测试包使用 ad hoc 签名，首次打开可能需要在“系统设置 → 隐私与安全性”中点击“仍要打开”。正式发布时可用 Apple Developer ID 签名并公证，见下方“签名和公证”。
 
@@ -69,8 +69,8 @@ bash run_dev_app.sh
 
 | 版本 | App 位置 | 启动方式 |
 | --- | --- | --- |
-| DEV 开发版 | `<项目目录>/build/dev/WhisperCppCmdDev.app` | 在项目根目录运行 `bash run_dev_app.sh` |
-| 正式版 | `/Applications/WhisperCppCmd.app` | 从“应用程序”文件夹打开已安装的 App |
+| DEV 开发版 | `<项目目录>/build/dev/CmdTalkDev.app` | 在项目根目录运行 `bash run_dev_app.sh` |
+| 正式版 | `/Applications/CmdTalk.app` | 从“应用程序”文件夹打开已安装的 App |
 
 切回已经安装的正式版时，先退出 DEV，再从“应用程序”打开正式版，无需重新打包。
 
@@ -79,12 +79,12 @@ DEV App 保存在项目目录，脚本不会把它安装到“应用程序”文
 要在 Finder 中找到 DEV App，可在项目根目录运行：
 
 ```bash
-open -R build/dev/WhisperCppCmdDev.app
+open -R build/dev/CmdTalkDev.app
 ```
 
 也可以在 Finder 按 `⌘⇧G`，输入 `<项目目录>/build/dev/` 的实际路径。
 
-DEV 与正式版使用不同的 App 身份，麦克风和辅助功能权限需要分别授权；两者默认共用 `~/Library/Application Support/WhisperCppCmd/` 中的配置、日志和历史。模型和历史的实际路径以配置中的路径为准。
+DEV 与正式版使用不同的 App 身份，麦克风和辅助功能权限需要分别授权；两者默认共用 `~/Library/Application Support/CmdTalk/` 中的配置、日志和历史。模型和历史的实际路径以配置中的路径为准。
 
 启动后等待 10–15 秒，再确认进程持续存活且本次启动的日志出现“应用已启动，进入事件循环”。具体位置和检查命令见[开发与部署流程](docs/project-memory/project-dev-workflow.md)与[重启后的验证](docs/project-memory/restart-verify-process.md)。
 
@@ -96,7 +96,7 @@ DEV 与正式版使用不同的 App 身份，麦克风和辅助功能权限需�
 bash ship_app.sh
 ```
 
-`ship_app.sh` 会调用 `build_app.sh`/`package_app.sh` 生成 standalone 包，替换 `/Applications/WhisperCppCmd.app` 并启动。日常开发、调试和功能试用使用上面的 DEV 入口；代码提交不会自动触发发布。
+`ship_app.sh` 会调用 `build_app.sh`/`package_app.sh` 生成 standalone 包，替换 `/Applications/CmdTalk.app` 并启动。日常开发、调试和功能试用使用上面的 DEV 入口；代码提交不会自动触发发布。
 
 在发布模式下，只构建 standalone 分发包、不替换 `/Applications`：
 
@@ -107,25 +107,25 @@ bash build_app.sh
 构建机需要 Apple Silicon、项目 `.venv-arm64`、Homebrew 的 `whisper-cpp`/`libomp`、CMake 和网络连接。生成的 zip 位于：
 
 ```text
-release/WhisperCppCmd-macOS-arm64.zip
+release/CmdTalk-macOS-arm64.zip
 ```
 
 分发包已经包含 Python 依赖、whisper.cpp 运行时和 ggml backend，但不包含体积较大的 Whisper 模型；同事不需要安装 Homebrew。
 
-版本号统一保存在仓库根目录的 `VERSION`（当前值以该文件为准）。构建时可以用 `WHISPER_CPP_CMD_VERSION=1.2.3` 临时覆盖；必须是三段 SemVer，预发布标签可选。
+版本号统一保存在仓库根目录的 `VERSION`（当前值以该文件为准）。构建时可以用 `CMDTALK_VERSION=1.2.3` 临时覆盖；必须是三段 SemVer，预发布标签可选。旧变量 `WHISPER_CPP_CMD_VERSION` 仍兼容。
 
 ### 签名和公证
 
 没有 Apple Developer ID 时，`package_app.sh` 会生成可校验完整性的 ad hoc 签名包。正式分发时，在已登录 Apple 账号且钥匙串中有 `Developer ID Application` 证书的构建机上设置：
 
 ```bash
-export WHISPER_CPP_CMD_SIGNING_IDENTITY="Developer ID Application: Your Name (TEAMID)"
-export WHISPER_CPP_CMD_NOTARY_PROFILE="whispercppcmd-notary"
-export WHISPER_CPP_CMD_NOTARIZE=true
+export CMDTALK_SIGNING_IDENTITY="Developer ID Application: Your Name (TEAMID)"
+export CMDTALK_NOTARY_PROFILE="cmdtalk-notary"
+export CMDTALK_NOTARIZE=true
 bash package_app.sh
 ```
 
-`WHISPER_CPP_CMD_NOTARY_PROFILE` 是用 `xcrun notarytool store-credentials` 保存到钥匙串的 profile 名称。脚本会在公证完成后 stapling，并重新验证 App；未设置 `WHISPER_CPP_CMD_NOTARIZE=true` 时只签名不提交公证。
+`CMDTALK_NOTARY_PROFILE` 是用 `xcrun notarytool store-credentials` 保存到钥匙串的 profile 名称。脚本会在公证完成后 stapling，并重新验证 App；未设置 `CMDTALK_NOTARIZE=true` 时只签名不提交公证。旧版 `WHISPER_CPP_CMD_*` 构建变量仍可用。
 
 更新器只对 standalone App 生效，不会替换开发用 alias 包。下载时检查 GitHub HTTPS 重定向、zip 路径/符号链接、App 结构和 `codesign --verify --deep --strict`；已配置 Developer ID 的安装还要求新包与当前 App 使用同一个 Team ID。当前 App 退出后由 App 内独立 helper 完成替换，保留 `.previous`；新版本无法启动时会保留 `.failed.*` 并自动恢复旧版本。
 
@@ -134,13 +134,13 @@ bash package_app.sh
 录音和转写全部在本机完成，不上传音频或转写文本，也没有遥测和云端 LLM。模型、配置、历史记录和日志保存在本机：
 
 ```text
-~/Library/Application Support/WhisperCppCmd/
+~/Library/Application Support/CmdTalk/
 ```
 
 为排查识别问题，App 会保存每次录音的原始音频、交给本地识别引擎的处理后音频，以及启用 VAD 时的实际语音片段音频，同时保存识别结果和模型、语言、VAD 等元数据。音频为 WAV，元数据为 JSON；目录最多保留最近 10 条逻辑记录，新记录写入后自动删除更早的记录。从菜单栏“最近语音记录”中选择一条，可分别播放原始、送入引擎和 VAD 后音频；子菜单底部可以在 Finder 中打开或手动删除文件。归档保存在：
 
 ```text
-~/Library/Application Support/WhisperCppCmd/audio-recordings/
+~/Library/Application Support/CmdTalk/audio-recordings/
 ```
 
 ## License

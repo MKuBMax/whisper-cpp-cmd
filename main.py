@@ -18,7 +18,7 @@ def setup_logging():
     """初始化文件日志，便于排查卡死和后端异常"""
     ensure_runtime_dirs()
     log_dir = logs_dir()
-    log_path = os.path.join(log_dir, "whisper-cpp-cmd.log")
+    log_path = os.path.join(log_dir, "cmdtalk.log")
 
     root_logger = logging.getLogger()
     root_logger.setLevel(logging.INFO)

@@ -1,6 +1,6 @@
 # 项目概览与架构
 
-WhisperCppCmd 是一个 macOS 本地语音输入菜单栏 App，使用 Python + py2app，目标平台是 Apple Silicon。
+CmdTalk 是一个 macOS 本地语音输入菜单栏 App，使用 Python + py2app，目标平台是 Apple Silicon。
 
 核心流程：
 

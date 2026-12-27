@@ -24,7 +24,7 @@
 双日志一起看：
 
 - logs/whisper-audio-worker-*.log：worker 侧 open、abort、close 和耗时。
-- logs/whisper-cpp-cmd.log：client 侧 respawn、HALF_OPEN、idle ping 和 degraded。
+- logs/cmdtalk.log：client 侧 respawn、HALF_OPEN、idle ping 和 degraded。
 
 EOF 要结合 proc.poll() 区分 worker 崩溃、正常退出和 native 卡死；出现频繁 idle ping timeout 时，优先检查 generation 守卫是否被破坏。
 

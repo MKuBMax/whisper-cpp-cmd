@@ -66,7 +66,7 @@ _MAX_ZIP_ENTRIES = 100_000
 _MAX_ZIP_MEMBER_BYTES = 2 * 1024 * 1024 * 1024
 _MAX_SYMLINK_TARGET_BYTES = 4 * 1024
 _MAX_RELEASE_METADATA_BYTES = 2 * 1024 * 1024
-_STAGED_APP_RE = re.compile(r"^WhisperCppCmd-[A-Za-z0-9._-]+-staged\.app$")
+_STAGED_APP_RE = re.compile(r"^CmdTalk-[A-Za-z0-9._-]+-staged\.app$")
 
 
 def parse_version(value: str) -> tuple[int, int, int]:
@@ -132,7 +132,7 @@ def fetch_latest_release(api_url: str, timeout: float = 5.0) -> ReleaseInfo:
         api_url,
         headers={
             "Accept": "application/vnd.github+json",
-            "User-Agent": "WhisperCppCmd-update-checker",
+            "User-Agent": "CmdTalk-update-checker",
         },
     )
     with urlopen(request, timeout=timeout) as response:
@@ -182,10 +182,13 @@ def is_newer(current: str, release: ReleaseInfo) -> bool:
 
 
 def find_macos_asset(release: ReleaseInfo) -> ReleaseAsset | None:
-    """选择 Apple Silicon standalone zip。"""
+    """选择 CmdTalk Apple Silicon standalone zip。
+
+    仓库旧 Release 仍可能带 WhisperCppCmd 包；不把它交给新身份的 App，
+    等待包含 CmdTalk 资产的 Release 发布后再提供自更新。
+    """
     for asset in release.assets:
-        name = asset.name.lower()
-        if name.endswith(".zip") and "macos-arm64" in name:
+        if asset.name.lower() == "cmdtalk-macos-arm64.zip":
             return asset
     return None
 
@@ -272,7 +275,7 @@ def _validate_symlink_target(member_name: str, link_target: str) -> None:
     member_path = PurePosixPath(member_name)
     parts = member_path.parts
     try:
-        app_index = parts.index("WhisperCppCmd.app")
+        app_index = parts.index("CmdTalk.app")
     except ValueError as exc:
         raise ValueError("更新包中的符号链接不在 App bundle 内") from exc
     bundle_root = PurePosixPath(*parts[: app_index + 1])
@@ -398,7 +401,7 @@ def _validate_app_bundle_structure(app_path: str) -> None:
     if not os.path.isdir(app_path) or os.path.islink(app_path):
         raise ValueError("更新包中的 App bundle 路径无效")
     info_path = os.path.join(app_path, "Contents", "Info.plist")
-    executable = os.path.join(app_path, "Contents", "MacOS", "WhisperCppCmd")
+    executable = os.path.join(app_path, "Contents", "MacOS", "CmdTalk")
     if not os.path.isfile(executable) or not os.access(executable, os.X_OK):
         raise ValueError("更新包中的 App executable 缺失或不可执行")
     if not os.path.isfile(info_path):
@@ -410,9 +413,9 @@ def _validate_app_bundle_structure(app_path: str) -> None:
         raise ValueError("更新包中的 Info.plist 无效") from exc
     if not isinstance(payload, dict):
         raise ValueError("更新包中的 Info.plist 结构无效")
-    if payload.get("CFBundleIdentifier") != "com.mkbm.whispercppcmd":
+    if payload.get("CFBundleIdentifier") != "com.mkbm.cmdtalk":
         raise ValueError("更新包的 bundle identifier 不匹配")
-    if payload.get("CFBundleExecutable") not in {None, "WhisperCppCmd"}:
+    if payload.get("CFBundleExecutable") not in {None, "CmdTalk"}:
         raise ValueError("更新包的 bundle executable 不匹配")
 
 
@@ -557,7 +560,7 @@ def stage_release_app(
     try:
         request = Request(
             asset.download_url,
-            headers={"Accept": "application/octet-stream", "User-Agent": "WhisperCppCmd-updater"},
+            headers={"Accept": "application/octet-stream", "User-Agent": "CmdTalk-updater"},
         )
         with urlopen(request, timeout=timeout) as response, open(zip_path, "wb") as handle:
             get_url = getattr(response, "geturl", None)
@@ -591,15 +594,15 @@ def stage_release_app(
         candidates = []
         for root, dirs, _files in os.walk(extract_dir):
             for directory in dirs:
-                if directory == "WhisperCppCmd.app":
+                if directory == "CmdTalk.app":
                     candidates.append(os.path.join(root, directory))
         if len(candidates) != 1:
-            raise ValueError("更新包中没有唯一的 WhisperCppCmd.app")
+            raise ValueError("更新包中没有唯一的 CmdTalk.app")
         candidate = candidates[0]
         _validate_app_bundle_structure(candidate)
 
         safe_tag = re.sub(r"[^A-Za-z0-9._-]+", "_", release.tag_name).strip("._") or "release"
-        staged_app = os.path.join(destination_root, f"WhisperCppCmd-{safe_tag}-staged.app")
+        staged_app = os.path.join(destination_root, f"CmdTalk-{safe_tag}-staged.app")
         if os.path.lexists(staged_app):
             if os.path.islink(staged_app) or not os.path.isdir(staged_app):
                 os.unlink(staged_app)
@@ -659,8 +662,8 @@ def launch_update_helper(
     current_app = os.path.abspath(os.path.expanduser(current_app))
     staged_app = os.path.abspath(os.path.expanduser(staged_app))
     helper_path = os.path.abspath(os.path.expanduser(helper_path))
-    if os.path.basename(current_app) != "WhisperCppCmd.app" or os.path.islink(current_app):
-        raise ValueError("当前 App 路径不是 WhisperCppCmd.app")
+    if os.path.basename(current_app) != "CmdTalk.app" or os.path.islink(current_app):
+        raise ValueError("当前 App 路径不是 CmdTalk.app")
     if not _STAGED_APP_RE.fullmatch(os.path.basename(staged_app)) or os.path.islink(staged_app):
         raise ValueError("更新 App 路径无效")
     if not os.path.isdir(current_app) or not os.path.isdir(staged_app):

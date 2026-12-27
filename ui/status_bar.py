@@ -110,7 +110,7 @@ class StatusBarController(NSObject):
             setattr(self, menu_attr, menu)
 
         item(self.status_menu, "status_title_item", "按住右 Command 开始录音")
-        item(self.status_menu, "dashboard_item", "打开 WhisperCppCmd…", "openDashboard:", ",")
+        item(self.status_menu, "dashboard_item", "打开 CmdTalk…", "openDashboard:", ",")
         self.status_menu.addItem_(AppKit.NSMenuItem.separatorItem())
         item(self.status_menu, "copy_last_result_item", "复制最近结果", "copyLastResult:")
         self.copy_last_result_item.setEnabled_(False)
@@ -137,7 +137,7 @@ class StatusBarController(NSObject):
         self.audio_archive_submenu = AppKit.NSMenu.alloc().init()
         self.audio_archive_submenu.setDelegate_(self)
         archive_item.setSubmenu_(self.audio_archive_submenu)
-        item(self.status_menu, "quit_item", "退出 WhisperCppCmd", "quitApp:", "q")
+        item(self.status_menu, "quit_item", "退出 CmdTalk", "quitApp:", "q")
         self.status_item.setMenu_(self.status_menu)
         if hasattr(self.status_item, "setLength_"):
             self.status_item.setLength_(_STATUS_ITEM_LENGTH)
@@ -201,7 +201,7 @@ class StatusBarController(NSObject):
         button.setImagePosition_(AppKit.NSImageOnly)
         button.setImageScaling_(AppKit.NSImageScaleProportionallyDown)
         if hasattr(button, "setAccessibilityLabel_"):
-            button.setAccessibilityLabel_("WhisperCppCmd")
+            button.setAccessibilityLabel_("CmdTalk")
 
     @objc.python_method
     def ensure_visible(self):
@@ -215,7 +215,7 @@ class StatusBarController(NSObject):
             if button is not None:
                 self._configure_status_button(button)
         except Exception:
-            self._log_warning("恢复 WhisperCppCmd 菜单栏状态项失败", exc_info=True)
+            self._log_warning("恢复 CmdTalk 菜单栏状态项失败", exc_info=True)
 
     def setState_(self, state):
         state_text = {

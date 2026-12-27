@@ -47,7 +47,7 @@ def setup_stdio() -> None:
     faulthandler.enable(file=stream, all_threads=True)
 
     print()
-    print(f"===== {datetime.now():%Y-%m-%d %H:%M:%S} WhisperCppCmd.app launch =====")
+    print(f"===== {datetime.now():%Y-%m-%d %H:%M:%S} CmdTalk.app launch =====")
     print(f"RESOURCE_DIR={PROJECT_DIR}")
     print(f"RUNTIME_DIR={os.path.dirname(log_dir)}")
     print(f"PYTHON_EXECUTABLE={sys.executable}")

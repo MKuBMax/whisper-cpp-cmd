@@ -15,7 +15,7 @@ def _make_standalone_resource_tree(tmp_path):
 
 
 def test_settings_paths_follow_user_data_override(monkeypatch, tmp_path):
-    data_dir = tmp_path / "WhisperCppCmd"
+    data_dir = tmp_path / "CmdTalk"
     monkeypatch.setenv(paths.DATA_DIR_ENV, str(data_dir))
 
     settings = Settings()
@@ -28,7 +28,7 @@ def test_settings_paths_follow_user_data_override(monkeypatch, tmp_path):
 
 def test_standalone_bundle_prefers_bundled_whisper_cli(monkeypatch, tmp_path):
     resources = _make_standalone_resource_tree(tmp_path)
-    executable = resources.parent / "MacOS" / "WhisperCppCmd"
+    executable = resources.parent / "MacOS" / "CmdTalk"
     executable.parent.mkdir(parents=True)
     executable.write_text("#!/bin/sh\n", encoding="utf-8")
     executable.chmod(0o755)

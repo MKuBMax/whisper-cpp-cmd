@@ -1,10 +1,10 @@
-# ORCA 与 WhisperCppCmd 音频处理对比
+# ORCA 与 CmdTalk 音频处理对比
 
 本文记录对 ORCA（[stablyai/orca](https://github.com/stablyai/orca)）当前 GitHub 实现的只读源码核对，并与本项目当前代码默认值对比。包含 ORCA 本地 Whisper 与云端路径；源码会持续变化，涉及实现时应重新核对链接。
 
 ## 调用方式与模型驻留图
 
-![ORCA 与 WhisperCppCmd 本地 Whisper 调用方式、驻留与卸载对比](orca-local-whisper-lifecycle.png)
+![ORCA 与 CmdTalk 本地 Whisper 调用方式、驻留与卸载对比](orca-local-whisper-lifecycle.png)
 
 ## 关键结论
 
@@ -46,7 +46,7 @@
 3. multipart 上传到配置的云端目标；配有 API Key 时使用 Bearer 认证。
 4. 读取 JSON 响应中的 `text`；上传客户端本身不做 VAD。
 
-### WhisperCppCmd
+### CmdTalk
 
 1. sounddevice/audio worker 以 16 kHz 采集麦克风。
 2. 检查空录音；若开启参考消除，在 Processor 归一化之前运行系统音频参考消除。

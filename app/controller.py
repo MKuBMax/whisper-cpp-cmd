@@ -108,7 +108,7 @@ from app import diagnostics
 # 模型下载页（ggml 模型正源）；如需国内镜像可改此常量
 MODEL_DOWNLOAD_URL = "https://huggingface.co/ggerganov/whisper.cpp/tree/main"
 UPDATE_API_URL = f"https://api.github.com/repos/{UPDATE_REPOSITORY}/releases/latest"
-_APP_BUNDLE_ID = "com.mkbm.whispercppcmd"
+_APP_BUNDLE_ID = "com.mkbm.cmdtalk"
 
 # watchdog 触发阈值 = 转录超时 + 宽限，避免正常长转录被误判卡死
 _WATCHDOG_GRACE_SECONDS = 15.0
@@ -612,7 +612,7 @@ class VoiceInputApp:
 
     def get_stats_text(self) -> str:
         summary = summarize_perf_records(load_perf_records(self._perf_log_path))
-        return f"WhisperCppCmd {APP_VERSION}\n\n{format_stats(summary)}"
+        return f"CmdTalk {APP_VERSION}\n\n{format_stats(summary)}"
 
     def get_perf_summary(self):
         """统计面板概览指标（含 p50/p95 与失败分类）。"""
@@ -769,11 +769,11 @@ class VoiceInputApp:
                 current_executable = app_executable()
                 if not current_executable:
                     raise RuntimeError("当前运行环境找不到可用的 App executable")
-                # .../WhisperCppCmd.app/Contents/MacOS/WhisperCppCmd
+                # .../CmdTalk.app/Contents/MacOS/CmdTalk
                 current_app = os.path.abspath(
                     os.path.dirname(os.path.dirname(os.path.dirname(current_executable)))
                 )
-                if os.path.basename(current_app) != "WhisperCppCmd.app":
+                if os.path.basename(current_app) != "CmdTalk.app":
                     raise RuntimeError("当前 App bundle 路径无效")
 
                 # 固定更新签名连续性：Developer ID 安装要求同 Team ID；早期
@@ -810,7 +810,7 @@ class VoiceInputApp:
     def _confirm_install_update(self, current_app: str, staged_app: str, helper: str) -> None:
         alert = AppKit.NSAlert.alloc().init()
         alert.setMessageText_("更新包已准备好")
-        alert.setInformativeText_("安装更新会关闭并重新打开 WhisperCppCmd。旧版本会保留为 .previous 备份。")
+        alert.setInformativeText_("安装更新会关闭并重新打开 CmdTalk。旧版本会保留为 .previous 备份。")
         alert.addButtonWithTitle_("现在安装")
         alert.addButtonWithTitle_("取消")
         if alert.runModal() != AppKit.NSAlertFirstButtonReturn:
@@ -1435,9 +1435,9 @@ class VoiceInputApp:
     def _current_app_bundle_path(self) -> str:
         executable = app_executable()
         if executable:
-            # .../WhisperCppCmd.app/Contents/MacOS/WhisperCppCmd
+            # .../CmdTalk.app/Contents/MacOS/CmdTalk
             return os.path.dirname(os.path.dirname(os.path.dirname(executable)))
-        return "当前正在运行的 WhisperCppCmd.app"
+        return "当前正在运行的 CmdTalk.app"
 
     def _show_permission_repair_guidance(self) -> None:
         """记录权限异常，由常驻欢迎页展示，不再弹出一次性对话框。"""
@@ -2032,7 +2032,7 @@ class VoiceInputApp:
         try:
             if not os.path.exists(path):
                 with open(path, 'w', encoding='utf-8') as f:
-                    f.write("# 术语表：每行一个专有名词/术语（如 WhisperCppCmd、PyObjC、Karpathy）。\n")
+                    f.write("# 术语表：每行一个专有名词/术语（如 CmdTalk、PyObjC、Karpathy）。\n")
                     f.write("# 以 # 开头的行与空行会被忽略；改完保存后点菜单「重载术语表」生效。\n")
                     f.write("# 提示：whisper.cpp 的 prompt 上限约 224 token，放几十个高频词为宜。\n")
             subprocess.Popen(['open', '-t', path])
@@ -2759,11 +2759,11 @@ class VoiceInputApp:
         self._term_delegate._app_ref = self  # 强引用持有，防 PyObjC 弱引用回收
         app.setDelegate_(self._term_delegate)
         main_menu = AppKit.NSMenu.alloc().init()
-        root_item = AppKit.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("WhisperCppCmd", None, "")
+        root_item = AppKit.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("CmdTalk", None, "")
         app_menu = AppKit.NSMenu.alloc().init()
         root_item.setSubmenu_(app_menu)
         main_menu.addItem_(root_item)
-        for title, action, key in (("打开 WhisperCppCmd…", "openDashboard:", ","), ("关闭窗口", "closeDashboard:", "w"), ("退出 WhisperCppCmd", "quitApp:", "q")):
+        for title, action, key in (("打开 CmdTalk…", "openDashboard:", ","), ("关闭窗口", "closeDashboard:", "w"), ("退出 CmdTalk", "quitApp:", "q")):
             menu_item = app_menu.addItemWithTitle_action_keyEquivalent_(title, action, key)
             menu_item.setTarget_(self.status_bar)
         app.setMainMenu_(main_menu)

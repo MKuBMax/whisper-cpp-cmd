@@ -25,12 +25,12 @@ def test_script_exists_and_is_executable():
 
 def test_matches_formal_app():
     body = _read()
-    assert "/Applications/WhisperCppCmd.app/Contents/MacOS/WhisperCppCmd" in body
+    assert "/Applications/CmdTalk.app/Contents/MacOS/CmdTalk" in body
 
 
 def test_matches_dev_app():
     body = _read()
-    assert "WhisperCppCmdDev.app/Contents/MacOS/WhisperCppCmdDev" in body
+    assert "CmdTalkDev.app/Contents/MacOS/CmdTalkDev" in body
 
 
 def test_does_not_match_bare_python_main():

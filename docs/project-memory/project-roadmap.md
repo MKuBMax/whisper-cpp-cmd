@@ -29,7 +29,7 @@ P2 中以下能力已经合并到 main：
 
 - [x] 统一正式版的本机安装与分发打包流程：`build_app.sh`/`package_app.sh` 生成并验证
   standalone App/zip，用户明确授权发布后由 `ship_app.sh` 替换 `/Applications` 并重启。
-  日常开发使用 `bash run_dev_app.sh` 构建并启动 `build/dev/WhisperCppCmdDev.app`（alias 引用源码），
+  日常开发使用 `bash run_dev_app.sh` 构建并启动 `build/dev/CmdTalkDev.app`（alias 引用源码），
   与正式版同时只跑一个；详见[开发与部署流程](project-dev-workflow.md)。
 
 ## 初版同事分发已完成
@@ -38,7 +38,7 @@ P2 中以下能力已经合并到 main：
 
 - package_app.sh 使用 py2app standalone 模式构建，不依赖同事电脑上的 Python、Homebrew 或项目源码。
 - whisper-cli、whisper-server 及其 arm64 动态库随 App 提供。
-- Whisper 模型不随包提供，由使用者自行下载到 ~/Library/Application Support/WhisperCppCmd/models/。
+- Whisper 模型不随包提供，由使用者自行下载到 ~/Library/Application Support/CmdTalk/models/。
 - 配置、历史、术语表和日志写入用户 Library，不写入 .app。
 - 默认测试包使用 ad hoc 签名，只作为内部早期分发；配置 Developer ID 和 notarization profile 后可构建正式签名公证包，构建目标暂限 Apple Silicon。
 - 更新安装只对 standalone 包开启：下载后的 GitHub zip 会做 HTTPS 主机、解压路径、App 结构和签名校验；当前 App 退出后由独立 helper 替换，保留 `.previous`，启动失败时保留 `.failed.*` 并恢复旧版本。
@@ -47,12 +47,12 @@ P2 中以下能力已经合并到 main：
 
 - 首次启动向导即使在模型尚未下载时也能显示；放入模型后可以从菜单栏重新加载。
 - 统计面板读取本地 perf.jsonl；更新检查只连接 GitHub Releases，默认每天后台检查一次，安装前验证更新包签名。
-- package_app.sh 默认生成 ad hoc 签名包，也支持通过 Developer ID identity、notarytool profile 和 `WHISPER_CPP_CMD_NOTARIZE=true` 构建签名公证包。
+- package_app.sh 默认生成 ad hoc 签名包，也支持通过 Developer ID identity、notarytool profile 和 `CMDTALK_NOTARIZE=true` 构建签名公证包。
 
 ## 菜单栏开机启动已完成
 
 - 菜单栏提供「开机启动」勾选项。
-- macOS 13+ 使用 `SMAppService.mainApp` 注册到系统登录项，不需要管理员权限；旧系统回退到当前用户的 `~/Library/LaunchAgents/com.mkbm.whispercppcmd.plist`。
+- macOS 13+ 使用 `SMAppService.mainApp` 注册到系统登录项，不需要管理员权限；旧系统回退到当前用户的 `~/Library/LaunchAgents/com.mkbm.cmdtalk.plist`。
 - 勾选在下次用户登录时生效，取消只删除该用户级启动项，不影响当前 App。
 
 ## 全局热键权限已按 macOS 两层权限处理
@@ -60,7 +60,7 @@ P2 中以下能力已经合并到 main：
 - `pynput` 的 listen-only `CGEventTap` 在当前 macOS 上由「辅助功能」授权即可建立；「输入监控」仍单独检查并提供状态，不能把 `CGPreflightListenEventAccess()` 的结果直接当成监听器能否启动的硬门槛。
 - App 启动和菜单打开时分别检查两项权限；输入监控请求使用 `IOHIDRequestAccess()`，系统不弹窗时打开对应的 System Settings 页面。
 - 用户在系统设置中完成授权后，App 通过 1 秒 signal pump 自动重建全局热键监听器，不要求再次重启。
-- 未签名/未公证的 ad hoc App 在重新构建或替换后，macOS 可能把权限记录视为不同实例；验证时必须对当前 `/Applications/WhisperCppCmd.app` 重新确认两项权限。
+- 未签名/未公证的 ad hoc App 在重新构建或替换后，macOS 可能把权限记录视为不同实例；验证时必须对当前 `/Applications/CmdTalk.app` 重新确认两项权限。
 - 权限未完成时显示友好向导页，持续刷新每项权限状态并支持关闭/稍后设置，菜单栏提供常驻入口；不再使用强制阻塞弹窗。
 - 欢迎页支持按 ESC / Cmd+W 随时关闭，允许被正常覆盖，不阻塞用户日常工作。
 - 菜单栏状态项使用系统标准 `NSVariableStatusItemLength` 并配置 `autosaveName` 持久化，由 AppKit 统一管理，避免高频自诊断与重建造成图标闪烁或丢失。

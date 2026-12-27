@@ -8,7 +8,7 @@ pytestmark = pytest.mark.skipif(
     not os.path.isdir("build/dev"), reason="DEV App 未构建，跳过 alias 断言"
 )
 
-DEV_APP = "build/dev/WhisperCppCmdDev.app"
+DEV_APP = "build/dev/CmdTalkDev.app"
 
 
 def _plist():
@@ -24,10 +24,10 @@ def test_dev_bundle_is_alias():
 
 def test_dev_bundle_identity():
     plist = _plist()
-    assert plist["CFBundleIdentifier"] == "com.mkbm.whispercppcmd.dev"
-    assert plist["CFBundleName"] == "WhisperCppCmdDev"
+    assert plist["CFBundleIdentifier"] == "com.mkbm.cmdtalk.dev"
+    assert plist["CFBundleName"] == "CmdTalkDev"
 
 
 def test_dev_executable_name_matches_bundle():
-    executable = os.path.join(DEV_APP, "Contents", "MacOS", "WhisperCppCmdDev")
+    executable = os.path.join(DEV_APP, "Contents", "MacOS", "CmdTalkDev")
     assert os.access(executable, os.X_OK), f"DEV 可执行文件缺失：{executable}"

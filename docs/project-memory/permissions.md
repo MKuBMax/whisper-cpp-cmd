@@ -32,6 +32,8 @@
 
 正式包目前仍是 ad hoc 签名。权限系统重构不能保证 macOS 在二进制替换后保留旧授权；不能伪造授权、篡改 TCC 数据库或启动时自动 reset。系统开关已开但当前进程仍未授权时，提示用户移除旧条目并添加当前 App；必要时重启。长期分发稳定身份需使用稳定签名证书。
 
+2026-12-25 CmdTalk 改名后，DEV bundle id 从 `com.mkbm.whispercppcmd.dev` 变为 `com.mkbm.cmdtalk.dev`。用户要求重新走授权流程后，已分别用 `tccutil reset All com.mkbm.whispercppcmd.dev` 和 `tccutil reset All com.mkbm.whispercppcmd` 清理旧 DEV 与旧正式版的 TCC 记录。CmdTalk DEV 授权后，日志确认麦克风、辅助功能和输入监控为 `granted`；屏幕与系统音频状态需由后续运行时检查确认。该次按用户要求手动执行，不改变 App 禁止自动 reset 的规则。
+
 ## 参考实现
 
 本次阅读的是以下固定提交，借鉴状态划分与交互流程，未引入其框架或复制整套实现：

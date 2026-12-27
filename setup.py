@@ -9,7 +9,7 @@ from config.version import APP_BUNDLE_VERSION
 
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
-APP_NAME = "WhisperCppCmd"
+APP_NAME = "CmdTalk"
 ICON_PATH = os.path.join(PROJECT_DIR, ".py2app-assets", f"{APP_NAME}.icns")
 
 APP = ["app_bootstrap.py"]
@@ -51,12 +51,12 @@ OPTIONS = {
     "plist": {
         "CFBundleName": APP_NAME,
         "CFBundleDisplayName": APP_NAME,
-        "CFBundleIdentifier": "com.mkbm.whispercppcmd",
+        "CFBundleIdentifier": "com.mkbm.cmdtalk",
         "CFBundleShortVersionString": APP_BUNDLE_VERSION,
         "CFBundleVersion": APP_BUNDLE_VERSION,
         "LSUIElement": True,
-        "NSAppleEventsUsageDescription": "WhisperCppCmd needs to paste transcribed text into other applications.",
-        "NSMicrophoneUsageDescription": "WhisperCppCmd needs microphone access for speech transcription.",
+        "NSAppleEventsUsageDescription": "CmdTalk needs to paste transcribed text into other applications.",
+        "NSMicrophoneUsageDescription": "CmdTalk needs microphone access for speech transcription.",
     },
 }
 

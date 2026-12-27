@@ -1,7 +1,8 @@
 """应用版本信息。
 
 ``VERSION`` 是唯一的仓库内版本来源；构建发布包时可以用
-``WHISPER_CPP_CMD_VERSION`` 临时覆盖它。运行时不读取 Git 历史，因而 alias、
+``CMDTALK_VERSION`` 临时覆盖它（旧变量 ``WHISPER_CPP_CMD_VERSION`` 仍兼容）。
+运行时不读取 Git 历史，因而 alias、
 standalone 和安装到 ``/Applications`` 后都能得到同一个版本值。
 """
 
@@ -55,7 +56,9 @@ def _normalize_version(value: object) -> str:
 
 
 APP_VERSION = _normalize_version(
-    os.environ.get("WHISPER_CPP_CMD_VERSION") or _read_repository_version()
+    os.environ.get("CMDTALK_VERSION")
+    or os.environ.get("WHISPER_CPP_CMD_VERSION")
+    or _read_repository_version()
 )
 
 # CFBundleVersion 只能使用数字版本段；预发布标签仍由 APP_VERSION 用于

@@ -55,7 +55,7 @@ def test_find_orphans_skips_unrelated_whisper_server():
 
 def test_list_audio_worker_processes_accepts_standalone_flag():
     ps = """  PID  PPID COMMAND
-12349     1 /tmp/WhisperCppCmd.app/Contents/MacOS/WhisperCppCmd --whispercpp-audio-worker --config '{}'
+12349     1 /tmp/CmdTalk.app/Contents/MacOS/CmdTalk --whispercpp-audio-worker --config '{}'
 12350     1 /usr/bin/python3 -m core.audio_worker --config '{}'
 12351     1 /usr/bin/python3 -m unrelated.worker
 """

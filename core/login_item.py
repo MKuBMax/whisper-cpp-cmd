@@ -19,7 +19,7 @@ from typing import Any, Dict
 from config.paths import app_executable, ensure_runtime_dirs, logs_dir
 
 
-LAUNCH_AGENT_LABEL = "com.mkbm.whispercppcmd"
+LAUNCH_AGENT_LABEL = "com.mkbm.cmdtalk"
 _LAUNCH_AGENT_FILENAME = f"{LAUNCH_AGENT_LABEL}.plist"
 
 # SMAppServiceStatus 的公开枚举值（macOS SDK）：
@@ -198,7 +198,7 @@ def enable() -> str:
     """注册登录启动项，返回实际使用的 App 可执行文件路径。"""
     executable = app_executable()
     if not executable:
-        raise RuntimeError("请从 WhisperCppCmd.app 启动后再设置开机启动")
+        raise RuntimeError("请从 CmdTalk.app 启动后再设置开机启动")
 
     service = _main_app_service()
     if service is None:

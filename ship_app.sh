@@ -1,10 +1,10 @@
 #!/bin/bash
-# 本机/提交时部署：构建 standalone 分发包 + 替换 /Applications/WhisperCppCmd.app + 重启。
+# 本机/提交时部署：构建 standalone 分发包 + 替换 /Applications/CmdTalk.app + 重启。
 # 用法：bash ship_app.sh
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
-APP_NAME="WhisperCppCmd"
+APP_NAME="CmdTalk"
 INSTALLED="/Applications/${APP_NAME}.app"
 PACKAGE_APP="$PROJECT_DIR/release/${APP_NAME}-macOS-arm64/${APP_NAME}.app"
 STAGING="/Applications/.${APP_NAME}.app.installing.$$"

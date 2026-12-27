@@ -8,9 +8,9 @@ from core import login_item
 
 
 def _patch_launch_agent_environment(monkeypatch, tmp_path):
-    plist_path = tmp_path / "LaunchAgents" / "com.mkbm.whispercppcmd.plist"
+    plist_path = tmp_path / "LaunchAgents" / "com.mkbm.cmdtalk.plist"
     log_dir = tmp_path / "logs"
-    executable = tmp_path / "WhisperCppCmd"
+    executable = tmp_path / "CmdTalk"
     executable.write_text("#!/bin/sh\n", encoding="utf-8")
     executable.chmod(0o755)
 
@@ -61,7 +61,7 @@ def test_enable_requires_app_bundle(monkeypatch, tmp_path):
     monkeypatch.setattr(login_item, "app_executable", lambda: None)
     monkeypatch.setattr(login_item, "launch_agent_path", lambda: str(tmp_path / "item.plist"))
 
-    with pytest.raises(RuntimeError, match="WhisperCppCmd.app"):
+    with pytest.raises(RuntimeError, match="CmdTalk.app"):
         login_item.enable()
 
 

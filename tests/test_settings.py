@@ -42,7 +42,7 @@ def test_glossary_terms_reads_filters_and_dedups(tmp_path):
     g = tmp_path / "glossary.txt"
     g.write_text(
         "# 这是注释\n"
-        "WhisperCppCmd\n"
+        "CmdTalk\n"
         "\n"
         "PyObjC\n"
         "# 另一条注释\n"
@@ -52,7 +52,7 @@ def test_glossary_terms_reads_filters_and_dedups(tmp_path):
     )
     s = Settings()
     s.glossary_file = str(g)
-    assert s.get_glossary_terms() == ["WhisperCppCmd", "PyObjC", "Karpathy"]
+    assert s.get_glossary_terms() == ["CmdTalk", "PyObjC", "Karpathy"]
 
 
 def test_glossary_terms_missing_file_returns_empty(tmp_path):
@@ -63,12 +63,12 @@ def test_glossary_terms_missing_file_returns_empty(tmp_path):
 
 def test_transcription_prompt_combines_style_and_glossary(tmp_path):
     g = tmp_path / "glossary.txt"
-    g.write_text("WhisperCppCmd\nPyObjC\n", encoding="utf-8")
+    g.write_text("CmdTalk\nPyObjC\n", encoding="utf-8")
     s = Settings()
     s.glossary_file = str(g)
     prompt = s.get_transcription_prompt()
     assert "请使用中文标点符号输出" in prompt
-    assert "WhisperCppCmd、PyObjC" in prompt
+    assert "CmdTalk、PyObjC" in prompt
 
 
 def test_transcription_prompt_style_only_when_no_glossary(tmp_path):

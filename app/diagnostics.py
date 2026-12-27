@@ -22,7 +22,7 @@ def collect_report(controller, reason: str) -> str:
     """收集诊断信息为文本。内部异常兜底，保证不抛出。"""
     lines = [
         "=" * 60,
-        "WhisperCppCmd 诊断报告",
+        "CmdTalk 诊断报告",
         "=" * 60,
         f"时间：{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())}",
         f"触发：{reason}",
@@ -140,4 +140,4 @@ def _log_dir() -> str:
 
 
 def _log_path() -> str:
-    return os.path.join(_log_dir(), "whisper-cpp-cmd.log")
+    return os.path.join(_log_dir(), "cmdtalk.log")

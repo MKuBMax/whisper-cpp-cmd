@@ -18,7 +18,7 @@ import uuid
 from config.paths import logs_dir
 
 
-TRACE_LOG_NAME = "whisper-cpp-cmd.log"
+TRACE_LOG_NAME = "cmdtalk.log"
 TRACE_LOG_TAIL_BYTES = 1_000_000
 
 

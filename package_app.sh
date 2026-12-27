@@ -4,15 +4,16 @@
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
-APP_NAME="WhisperCppCmd"
-ARM64_PYTHON="${WHISPER_CPP_CMD_PYTHON:-$PROJECT_DIR/.venv-arm64/bin/python}"
+APP_NAME="CmdTalk"
+ARM64_PYTHON="${CMDTALK_PYTHON:-${WHISPER_CPP_CMD_PYTHON:-$PROJECT_DIR/.venv-arm64/bin/python}}"
 RELEASE_DIR="$PROJECT_DIR/release"
 PACKAGE_NAME="$APP_NAME-macOS-arm64"
 PACKAGE_DIR="$RELEASE_DIR/$PACKAGE_NAME"
 ZIP_PATH="$RELEASE_DIR/$PACKAGE_NAME.zip"
-SIGNING_IDENTITY="${WHISPER_CPP_CMD_SIGNING_IDENTITY:-}"
-NOTARY_PROFILE="${WHISPER_CPP_CMD_NOTARY_PROFILE:-}"
-NOTARIZE="${WHISPER_CPP_CMD_NOTARIZE:-false}"
+SIGNING_IDENTITY="${CMDTALK_SIGNING_IDENTITY:-${WHISPER_CPP_CMD_SIGNING_IDENTITY:-}}"
+NOTARY_PROFILE="${CMDTALK_NOTARY_PROFILE:-${WHISPER_CPP_CMD_NOTARY_PROFILE:-}}"
+NOTARIZE="${CMDTALK_NOTARIZE:-${WHISPER_CPP_CMD_NOTARIZE:-false}}"
+VERSION_OVERRIDE="${CMDTALK_VERSION:-${WHISPER_CPP_CMD_VERSION:-}}"
 WORK_DIR="$(mktemp -d "/tmp/$APP_NAME.distribution.XXXXXX")"
 RUNTIME_SOURCE="$WORK_DIR/whisper-runtime"
 PY2APP_BUILD_DIR="$WORK_DIR/py2app-build"
@@ -30,11 +31,11 @@ trap cleanup EXIT
 case "$NOTARIZE" in
     true|TRUE|yes|YES|1)
         if [ -z "$SIGNING_IDENTITY" ]; then
-            echo "❌ 启用 notarization 前必须设置 WHISPER_CPP_CMD_SIGNING_IDENTITY。" >&2
+            echo "❌ 启用 notarization 前必须设置 CMDTALK_SIGNING_IDENTITY。" >&2
             exit 1
         fi
         if [ -z "$NOTARY_PROFILE" ]; then
-            echo "❌ 启用 notarization 前必须设置 WHISPER_CPP_CMD_NOTARY_PROFILE。" >&2
+            echo "❌ 启用 notarization 前必须设置 CMDTALK_NOTARY_PROFILE。" >&2
             exit 1
         fi
         if ! command -v xcrun >/dev/null 2>&1; then
@@ -97,11 +98,11 @@ if [ ! -x "$ARM64_PYTHON" ]; then
     exit 1
 fi
 
-if [ -n "${WHISPER_CPP_CMD_VERSION:-}" ]; then
+if [ -n "$VERSION_OVERRIDE" ]; then
     if ! "$ARM64_PYTHON" -c \
         'import re, sys; pattern = r"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$"; raise SystemExit(0 if re.fullmatch(pattern, sys.argv[1]) else 1)' \
-        "$WHISPER_CPP_CMD_VERSION"; then
-        echo "❌ WHISPER_CPP_CMD_VERSION 必须是三段 SemVer（例如 1.2.3-beta.1）。" >&2
+        "$VERSION_OVERRIDE"; then
+        echo "❌ CMDTALK_VERSION 必须是三段 SemVer（例如 1.2.3-beta.1）。" >&2
         exit 1
     fi
 fi
@@ -317,17 +318,17 @@ FINAL_RUNTIME_DIR="$FINAL_APP/Contents/Resources/whisper-runtime"
 # bundled VERSION resource after py2app has detached it from this checkout.
 # Keep those two values identical when producing a release candidate with a
 # temporary version override.
-if [ -n "${WHISPER_CPP_CMD_VERSION:-}" ]; then
-    printf '%s\n' "$WHISPER_CPP_CMD_VERSION" \
+if [ -n "$VERSION_OVERRIDE" ]; then
+    printf '%s\n' "$VERSION_OVERRIDE" \
         >"$PACKAGE_DIR/$APP_NAME.app/Contents/Resources/VERSION"
     chmod 644 "$PACKAGE_DIR/$APP_NAME.app/Contents/Resources/VERSION"
 fi
 # 在 py2app 完成 Mach-O 处理后再放入运行时，避免它改写运行时自己的依赖路径。
 ditto "$RUNTIME_SOURCE" "$FINAL_RUNTIME_DIR"
 cp "$PROJECT_DIR/distribution/README.md" "$PACKAGE_DIR/README.md"
-cp "$PROJECT_DIR/distribution/Prepare WhisperCppCmd.command" "$PACKAGE_DIR/Prepare WhisperCppCmd.command"
+cp "$PROJECT_DIR/distribution/Prepare CmdTalk.command" "$PACKAGE_DIR/Prepare CmdTalk.command"
 cp "$PROJECT_DIR/distribution/THIRD_PARTY_NOTICES.txt" "$PACKAGE_DIR/THIRD_PARTY_NOTICES.txt"
-chmod +x "$PACKAGE_DIR/Prepare WhisperCppCmd.command"
+chmod +x "$PACKAGE_DIR/Prepare CmdTalk.command"
 
 BUNDLED_RUNTIME_DIR="$PACKAGE_DIR/$APP_NAME.app/Contents/Resources/whisper-runtime"
 BUNDLED_CLI="$BUNDLED_RUNTIME_DIR/bin/whisper-cli"
@@ -340,7 +341,7 @@ if ! compgen -G "$BUNDLED_BACKEND_DIR/libggml-*.so" >/dev/null; then
 fi
 
 # 运行时 Mach-O 文件位于 Resources 下的自定义目录，先逐个签名，再签 App
-# 外层。默认是 ad hoc 签名；设置 WHISPER_CPP_CMD_SIGNING_IDENTITY 后会使用
+# 外层。默认是 ad hoc 签名；设置 CMDTALK_SIGNING_IDENTITY 后会使用
 # Developer ID Application 和 hardened runtime。
 for runtime_binary in \
     "$BUNDLED_CLI" \

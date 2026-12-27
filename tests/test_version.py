@@ -11,7 +11,11 @@ def test_repository_version_is_strict_semver_and_bundle_version_is_numeric():
         encoding="utf-8"
     ).strip()
 
-    expected = _normalize_version(os.environ.get("WHISPER_CPP_CMD_VERSION") or repository_version)
+    expected = _normalize_version(
+        os.environ.get("CMDTALK_VERSION")
+        or os.environ.get("WHISPER_CPP_CMD_VERSION")
+        or repository_version
+    )
     assert APP_VERSION == expected
     assert _normalize_version("v1.2.3-beta.1") == "1.2.3-beta.1"
     assert _normalize_version("not-a-version") == repository_version
