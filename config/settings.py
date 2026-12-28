@@ -13,7 +13,6 @@ from dataclasses import dataclass, asdict
 
 from .paths import (
     config_path as default_config_path,
-    default_whisper_cli_path,
     glossary_path as default_glossary_path,
     history_path as default_history_path,
     models_dir as default_models_dir,
@@ -21,6 +20,9 @@ from .paths import (
 
 
 _MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_MLX_MODEL_MANIFEST = "cmdtalk_model.json"
+_DEFAULT_MODEL = "whisper-large-v3-turbo-asr-fp16"
+_LEGACY_WHISPER_CPP_MODELS = {"large-v3", "large-v3-turbo", "large-v3-turbo-q5_0"}
 
 
 def _coerce_bool(value: object, default: bool) -> bool:
@@ -74,22 +76,19 @@ class Settings:
     """配置设置"""
     
     # 模型配置
-    current_model: str = "large-v3"
+    current_model: str = _DEFAULT_MODEL
     models_dir: str = ""
     
     # 识别配置
     language: str = "zh"
-    sample_rate: int = 16000  # Whisper 固定采样率，不要修改
+    sample_rate: int = 16000  # MLX Audio Whisper 输入采样率
     
     # 后端配置
-    whisper_cli_path: str = ""
-    n_threads: int = 8
     auto_release_minutes: int = 10
-    transcription_timeout: float = 120.0  # whisper-server 单次转录 HTTP 超时（秒），watchdog 据此对齐
+    transcription_timeout: float = 120.0  # MLX worker 单次推理超时（秒），watchdog 据此对齐
 
-    # VAD 配置（whisper-server 端 Silero 静音裁剪）
+    # VAD 配置（MLX Audio Silero 静音裁剪）
     use_vad: bool = False  # 启用 VAD；模型缺失时自动下载
-    vad_model: str = ""  # 留空则用 models/ggml-silero-v6.2.0.bin
     
     # 录音配置
     min_duration: float = 0.3
@@ -140,17 +139,13 @@ class Settings:
         if not isinstance(self.current_model, str) or not _MODEL_NAME_RE.fullmatch(
             self.current_model.strip()
         ):
-            self.current_model = "large-v3"
+            self.current_model = _DEFAULT_MODEL
         else:
             self.current_model = self.current_model.strip()
 
         self.models_dir = _coerce_path(self.models_dir, default_models_dir())
         self.history_file = _coerce_path(self.history_file, default_history_path())
         self.glossary_file = _coerce_path(self.glossary_file, default_glossary_path())
-        self.whisper_cli_path = _coerce_path(
-            self.whisper_cli_path, default_whisper_cli_path()
-        )
-
         self.language = self.language.strip().lower() if isinstance(self.language, str) else "zh"
         if self.language not in {"zh", "en", "ja", "ko", "auto"}:
             self.language = "zh"
@@ -190,7 +185,6 @@ class Settings:
         # field as a compatibility value rather than allowing a malformed or
         # hand-edited config to silently change the audio/runtime contract.
         self.sample_rate = 16_000
-        self.n_threads = _coerce_int(self.n_threads, 8, 1, 128)
         self.auto_release_minutes = _coerce_int(self.auto_release_minutes, 10, 0, 24 * 60)
         self.history_max_entries = _coerce_int(self.history_max_entries, 100, 1, 100_000)
         self.block_size = _coerce_int(self.block_size, 256, 1, 65_536)
@@ -211,7 +205,6 @@ class Settings:
             if isinstance(self.audio_device_name, str) and self.audio_device_name.strip()
             else None
         )
-        self.vad_model = self.vad_model.strip() if isinstance(self.vad_model, str) else ""
         self.transcription_prompt = (
             self.transcription_prompt if isinstance(self.transcription_prompt, str) else ""
         )
@@ -234,8 +227,8 @@ class Settings:
                     for key, value in data.items():
                         if hasattr(settings, key):
                             setattr(settings, key, value)
-                # 允许配置文件用空字符串表示「使用当前运行环境默认值」，也兼容
-                # 旧机器上保存的 Homebrew 路径在分发 App 中不存在的情况。
+                # 升级时忽略旧 whisper.cpp 路径字段；模型目录按新的 MLX
+                # manifest 判断，旧 GGML 文件保留在磁盘但不会作为可用模型显示。
                 try:
                     experience_version = int(data.get("experience_version", 0) or 0)
                 except (TypeError, ValueError):
@@ -247,8 +240,11 @@ class Settings:
                     settings.status_bar_show_title = False
                     settings.experience_version = 1
                 settings.__post_init__()
-                if not os.path.exists(settings.whisper_cli_path):
-                    settings.whisper_cli_path = default_whisper_cli_path()
+                if (
+                    settings.current_model in _LEGACY_WHISPER_CPP_MODELS
+                    and not settings.model_exists(settings.current_model)
+                ):
+                    settings.current_model = _DEFAULT_MODEL
             except Exception as e:
                 print(f"⚠️  读取配置文件失败：{e}")
         
@@ -316,36 +312,43 @@ class Settings:
         return f"{style}\n专有名词与术语：{'、'.join(terms)}。"
     
     def get_model_path(self, model_name: Optional[str] = None) -> str:
-        """获取模型文件路径"""
+        """获取当前 MLX 模型目录。"""
         if model_name is None:
             model_name = self.current_model
         
-        return os.path.join(self.models_dir, f'ggml-{model_name}.bin')
+        return os.path.join(self.models_dir, model_name)
     
     def model_exists(self, model_name: Optional[str] = None) -> bool:
-        """检查模型文件是否存在"""
+        """检查 MLX 模型目录、manifest、配置和权重是否完整。"""
         path = self.get_model_path(model_name)
         try:
-            return os.path.isfile(path) and os.path.getsize(path) > 0
-        except OSError:
+            manifest_path = os.path.join(path, _MLX_MODEL_MANIFEST)
+            config_path = os.path.join(path, "config.json")
+            if not os.path.isdir(path) or not os.path.isfile(config_path):
+                return False
+            with open(manifest_path, "r", encoding="utf-8") as stream:
+                manifest = json.load(stream)
+            if manifest.get("engine") != "mlx-audio" or not manifest.get("repo_id"):
+                return False
+            for filename in os.listdir(path):
+                if filename.endswith((".safetensors", ".npz")):
+                    if os.path.getsize(os.path.join(path, filename)) > 0:
+                        return True
+            return False
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
             return False
     
     def list_available_models(self) -> list:
-        """列出可用的模型"""
+        """列出完整的本地 MLX Audio 模型。"""
         models = []
         try:
-            filenames = os.listdir(self.models_dir)
+            names = os.listdir(self.models_dir)
         except OSError:
             return models
-        for filename in filenames:
-            if (filename.startswith('ggml-') and filename.endswith('.bin')
-                    and not filename.startswith('ggml-silero-')):
-                try:
-                    if os.path.getsize(os.path.join(self.models_dir, filename)) <= 0:
-                        continue
-                except OSError:
-                    continue
-                name = filename[5:-4]
+        for name in names:
+            if not _MODEL_NAME_RE.fullmatch(name):
+                continue
+            if self.model_exists(name):
                 models.append(name)
         return sorted(models)
     

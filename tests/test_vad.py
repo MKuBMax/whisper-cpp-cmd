@@ -1,93 +1,105 @@
-"""C4: VAD 单测。
+"""MLX Audio worker dispatch for Whisper and Silero VAD."""
 
-覆盖：模型自动下载（成功/失败）、路径解析（已有/下载/无路径）、
-_build_server_cmd 在 use_vad 时正确追加 --vad / 缺失时跳过。
-全部用 mock，不触网络、不启服务。
-"""
+import sys
+from types import SimpleNamespace
 
-import io
-import os
-import urllib.request
-
-from core.model import WhisperCliBackend
+from core.mlx_worker import _dispatch
 
 
-def _make_backend(use_vad=False, vad_model=""):
-    b = WhisperCliBackend("/fake/whisper-cli", use_vad=use_vad, vad_model=vad_model)
-    b._model_path = "/fake/models/ggml-large-v3.bin"
-    b._server_port = 9999
-    return b
+def test_dispatch_loads_local_whisper_model(monkeypatch, tmp_path):
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    loaded = []
+    model = SimpleNamespace(generate=lambda *_args, **_kwargs: None)
+    monkeypatch.setitem(sys.modules, "mlx_audio.stt", SimpleNamespace(load=lambda path: loaded.append(path) or model))
+    state = {"stt_model": None, "vad_model": None, "model_name": ""}
+    result, should_exit = _dispatch(
+        {"operation": "load", "model_path": str(model_dir), "model_name": "tiny"}, state
+    )
+    assert loaded == [str(model_dir)]
+    assert state["stt_model"] is model
+    assert result["model_name"] == "tiny"
+    assert not should_exit
 
 
-# ---------------- _download_vad_model ----------------
+def test_dispatch_transcribes_with_language_and_initial_prompt(monkeypatch, tmp_path):
+    audio = tmp_path / "speech.wav"
+    audio.write_bytes(b"wav")
+    calls = []
 
-def test_download_success(monkeypatch, tmp_path):
-    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: io.BytesIO(b"fake-silero"))
-    b = _make_backend()
-    dest = str(tmp_path / "silero.bin")
-    assert b._download_vad_model(dest) is True
-    assert open(dest, "rb").read() == b"fake-silero"
-    assert not os.path.exists(dest + ".tmp")  # 原子写：无残留
+    class FakeModel:
+        def generate(self, *args, **kwargs):
+            calls.append((args, kwargs))
+            return SimpleNamespace(text="你好。", segments=[])
 
-
-def test_download_failure_cleans_tmp(monkeypatch, tmp_path):
-    def boom(*a, **k):
-        raise OSError("network down")
-
-    monkeypatch.setattr(urllib.request, "urlopen", boom)
-    b = _make_backend()
-    dest = str(tmp_path / "silero.bin")
-    assert b._download_vad_model(dest) is False
-    assert not os.path.exists(dest)
-    assert not os.path.exists(dest + ".tmp")
-
-
-# ---------------- _resolve_vad_model ----------------
-
-def test_resolve_uses_existing(tmp_path):
-    dest = tmp_path / "silero.bin"
-    dest.write_bytes(b"x")
-    b = _make_backend(vad_model=str(dest))
-    assert b._resolve_vad_model() == str(dest)
+    state = {"stt_model": FakeModel(), "vad_model": None, "model_name": "turbo"}
+    result, _ = _dispatch({
+        "operation": "transcribe",
+        "audio_path": str(audio),
+        "language": "zh",
+        "initial_prompt": "CmdTalk",
+    }, state)
+    assert result["text"] == "你好。"
+    assert calls[0][0] == (str(audio),)
+    assert calls[0][1]["language"] == "zh"
+    assert calls[0][1]["initial_prompt"] == "CmdTalk"
+    assert calls[0][1]["return_timestamps"] is True
 
 
-def test_resolve_downloads_when_missing(monkeypatch, tmp_path):
-    dest = tmp_path / "silero.bin"
-    b = _make_backend(vad_model=str(dest))
-    monkeypatch.setattr(b, "_download_vad_model", lambda d: (open(d, "wb").write(b"x"), True)[1])
-    assert b._resolve_vad_model() == str(dest)
+def test_auto_language_is_passed_as_none(tmp_path):
+    audio = tmp_path / "speech.wav"
+    audio.write_bytes(b"wav")
+    calls = []
+
+    class FakeModel:
+        def generate(self, *_args, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(text="Hello", segments=[])
+
+    state = {"stt_model": FakeModel(), "vad_model": None, "model_name": "turbo"}
+    _dispatch({"operation": "transcribe", "audio_path": str(audio), "language": "auto"}, state)
+    assert calls[0]["language"] is None
 
 
-def test_resolve_returns_none_when_download_fails(monkeypatch, tmp_path):
-    b = _make_backend(vad_model=str(tmp_path / "silero.bin"))
-    monkeypatch.setattr(b, "_download_vad_model", lambda d: False)
-    assert b._resolve_vad_model() is None
+def test_vad_loads_silero_and_uses_explicit_defaults(monkeypatch, tmp_path):
+    audio = tmp_path / "speech.wav"
+    audio.write_bytes(b"wav")
+    calls = []
+
+    class FakeVAD:
+        def get_speech_timestamps(self, *args, **kwargs):
+            calls.append((args, kwargs))
+            return [{"start": 0.1, "end": 0.8}]
+
+    loaded = []
+    monkeypatch.setitem(sys.modules, "mlx_audio.vad", SimpleNamespace(load=lambda repo: loaded.append(repo) or FakeVAD()))
+    state = {"stt_model": object(), "vad_model": None, "model_name": "turbo"}
+    result, _ = _dispatch({
+        "operation": "vad", "audio_path": str(audio), "sample_rate": 16_000
+    }, state)
+    assert loaded == ["mlx-community/silero-vad"]
+    assert result["segments"] == [{"start": 0.1, "end": 0.8}]
+    assert calls[0][1] == {
+        "sample_rate": 16_000,
+        "threshold": 0.5,
+        "min_speech_duration_ms": 250,
+        "min_silence_duration_ms": 100,
+        "speech_pad_ms": 30,
+        "return_seconds": True,
+    }
 
 
-def test_resolve_returns_none_when_no_model_path():
-    b = WhisperCliBackend("/fake/whisper-cli")  # _model_path=None, vad_model=''
-    assert b._resolve_vad_model() is None
+def test_vad_reuses_model_after_first_load(tmp_path, monkeypatch):
+    audio = tmp_path / "speech.wav"
+    audio.write_bytes(b"wav")
+    model = SimpleNamespace(get_speech_timestamps=lambda *_args, **_kwargs: [])
+    state = {"stt_model": object(), "vad_model": model, "model_name": "turbo"}
+    result, _ = _dispatch({"operation": "vad", "audio_path": str(audio)}, state)
+    assert result["segments"] == []
 
 
-# ---------------- _build_server_cmd ----------------
+def test_unknown_operation_returns_clear_error():
+    import pytest
 
-def test_build_cmd_includes_vad_flags(monkeypatch):
-    b = _make_backend(use_vad=True)
-    monkeypatch.setattr(b, "_resolve_vad_model", lambda: "/fake/silero.bin")
-    cmd = b._build_server_cmd()
-    assert "--vad" in cmd
-    assert "--vad-model" in cmd
-    assert cmd[cmd.index("--vad-model") + 1] == "/fake/silero.bin"
-
-
-def test_build_cmd_skips_vad_when_model_unavailable(monkeypatch):
-    b = _make_backend(use_vad=True)
-    monkeypatch.setattr(b, "_resolve_vad_model", lambda: None)
-    cmd = b._build_server_cmd()
-    assert "--vad" not in cmd
-
-
-def test_build_cmd_no_vad_when_disabled():
-    b = _make_backend(use_vad=False)
-    cmd = b._build_server_cmd()
-    assert "--vad" not in cmd
+    with pytest.raises(ValueError, match="未知 MLX Audio worker 操作"):
+        _dispatch({"operation": "bad"}, {})

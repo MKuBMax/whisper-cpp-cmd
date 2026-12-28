@@ -26,12 +26,22 @@ def _run_audio_worker() -> None:
     独立 App 的 sys.executable 是内部 Python 启动器，直接执行 ``-m`` 不会
     自动加载 py2app 的资源路径，因此 worker 复用这个已正确启动的 bundle。
     """
-    marker = "--whispercpp-audio-worker"
+    marker = "--cmdtalk-audio-worker"
+    if marker not in sys.argv:
+        marker = "--whispercpp-audio-worker"  # older DEV bundle compatibility
     marker_index = sys.argv.index(marker)
     sys.argv = [sys.argv[0], *sys.argv[marker_index + 1:]]
     from core.audio_worker import main as worker_main
 
     worker_main()
+
+
+def _run_mlx_worker() -> None:
+    marker_index = sys.argv.index("--cmdtalk-mlx-worker")
+    sys.argv = [sys.argv[0], *sys.argv[marker_index + 1:]]
+    from core.mlx_worker import main as worker_main
+
+    raise SystemExit(worker_main())
 
 
 def setup_stdio() -> None:
@@ -64,8 +74,11 @@ def handle_uncaught_exception(exc_type, exc_value, exc_traceback) -> None:
 
 
 def main() -> None:
-    if "--whispercpp-audio-worker" in sys.argv:
+    if "--cmdtalk-audio-worker" in sys.argv or "--whispercpp-audio-worker" in sys.argv:
         _run_audio_worker()
+        return
+    if "--cmdtalk-mlx-worker" in sys.argv:
+        _run_mlx_worker()
         return
 
     setup_stdio()

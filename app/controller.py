@@ -105,8 +105,8 @@ from ui.stats_window import StatsWindowController
 from ui.onboarding_window import OnboardingWindowController
 from app import diagnostics
 
-# 模型下载页（ggml 模型正源）；如需国内镜像可改此常量
-MODEL_DOWNLOAD_URL = "https://huggingface.co/ggerganov/whisper.cpp/tree/main"
+# MLX Audio Whisper 推荐模型页；如需国内镜像可改此常量
+MODEL_DOWNLOAD_URL = "https://huggingface.co/mlx-community/whisper-large-v3-turbo-asr-fp16"
 UPDATE_API_URL = f"https://api.github.com/repos/{UPDATE_REPOSITORY}/releases/latest"
 _APP_BUNDLE_ID = "com.mkbm.cmdtalk"
 
@@ -323,7 +323,7 @@ class VoiceInputApp:
             "应用初始化：model=%s language=%s backend=%s auto_release=%s",
             self.settings.current_model,
             self.settings.language,
-            "whisper-cli",
+            "mlx-audio",
             self.settings.auto_release_minutes,
         )
         print("\n🎙️  语音输入工具（菜单栏模式）")
@@ -378,7 +378,7 @@ class VoiceInputApp:
         print(f"识别语言：{language_labels.get(self.settings.language, self.settings.language)}")
         print(f"中文脚本：{self.settings.chinese_script}")
         print(f"录音采样率：{self.settings.sample_rate}Hz")
-        print("后端：whisper-cli")
+        print("后端：MLX Audio")
         if pipeline_status:
             print(
                 f"后端健康：{'正常' if pipeline_status.get('backend_healthy') else '异常'}"
@@ -451,7 +451,7 @@ class VoiceInputApp:
     def _create_pipeline(self) -> bool:
         self._logger.info(
             "创建流水线：backend=%s model=%s language=%s device=%s",
-            "whisper-cli",
+            "mlx-audio",
             self.settings.current_model,
             self.settings.language,
             self.settings.audio_device_name or "default",
@@ -464,12 +464,10 @@ class VoiceInputApp:
                 device_name=self.settings.audio_device_name,
                 max_recording_seconds=self.settings.max_recording_seconds,
             ),
-            model_backend='whisper-cli',
+            model_backend='mlx-audio',
             model_path=self.settings.get_model_path(),
             model_name=self.settings.current_model,
             language=self.settings.language,
-            n_threads=self.settings.n_threads,
-            cli_path=self.settings.whisper_cli_path,
         )
 
         pipeline_config.output.history_file = self.settings.history_file
@@ -480,7 +478,6 @@ class VoiceInputApp:
         pipeline_config.transcription_prompt = self.settings.get_transcription_prompt()
         pipeline_config.transcription_timeout = self.settings.transcription_timeout
         pipeline_config.use_vad = self.settings.use_vad
-        pipeline_config.vad_model = self.settings.vad_model
         pipeline_config.ref_cancel = self.settings.ref_cancel
 
         self.pipeline = Pipeline(pipeline_config)
@@ -1792,7 +1789,7 @@ class VoiceInputApp:
         self.settings.use_vad = not self.settings.use_vad
         self.settings.save()
         self._logger.info("VAD 切换：%s", self.settings.use_vad)
-        # --vad 是 whisper-server 启动参数，需重建流水线生效
+        # VAD 使用 MLX worker，配置变化后重建流水线使其生效。
         self._pipeline_transitioning = True
         self._set_state("processing")
         self._refresh_status_bar_details()
@@ -2034,7 +2031,7 @@ class VoiceInputApp:
                 with open(path, 'w', encoding='utf-8') as f:
                     f.write("# 术语表：每行一个专有名词/术语（如 CmdTalk、PyObjC、Karpathy）。\n")
                     f.write("# 以 # 开头的行与空行会被忽略；改完保存后点菜单「重载术语表」生效。\n")
-                    f.write("# 提示：whisper.cpp 的 prompt 上限约 224 token，放几十个高频词为宜。\n")
+                    f.write("# 提示：术语表会作为 MLX Audio Whisper 的 initial_prompt；建议只放高频专有名词。\n")
             subprocess.Popen(['open', '-t', path])
             self._logger.info("打开术语表：%s", path)
         except Exception as e:
@@ -2663,7 +2660,7 @@ class VoiceInputApp:
                         threshold,
                     )
                     diagnostics.dump_report(self, f"watchdog: worker 无响应超过 {threshold:.0f}s")
-                    # 自愈：强制停止 whisper-server，打断 worker 阻塞的 HTTP 调用，
+                    # 自愈：强制停止 MLX worker，打断卡住的 Metal 推理，
                     # 触发其异常路径与重试/被动重启恢复（commit 56a34c9 防卡死闭环）
                     if self.pipeline is not None:
                         self._logger.warning("watchdog：强制停止后端以打断卡死的转录")

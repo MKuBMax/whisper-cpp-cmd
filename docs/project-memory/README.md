@@ -30,8 +30,9 @@
 - [音频自愈系统维护禁区](audio-self-healing-maintenance.md)
 - [扬声器音乐串扰与系统音频参考消除](music-bleed-ref-cancel.md)（关键方案：常驻采集 + 频点相干，维护禁区）
 - [最近识别音频归档](audio-archive.md)：保留最近 10 次交给识别管线的音频和结果，供长语音问题分析
+- [MLX Audio 推理引擎](mlx-audio-migration.md)：当前模型格式、常驻 worker、Silero VAD、下载和超时自愈边界
 - [听写可观测性](perf-observability.md)：perf.jsonl 扩展字段、失败原因枚举、分段耗时与统计面板；含去重和字段同步禁区
-- [ORCA 与本项目音频处理对比](orca-audio-processing-comparison.md)：ORCA 本地 Whisper / 云端路径与本项目本地 whisper.cpp 的音频处理、归一化、VAD、语言和请求参数
+- [ORCA 与本项目音频处理对比](orca-audio-processing-comparison.md)：历史记录，描述当时的 whisper.cpp 引擎；当前实现见 [MLX Audio 推理引擎](mlx-audio-migration.md)
 - [GUI 子进程 UTF-8 坑](gui-subprocess-ascii-decode-trap.md)
 - [浮窗材质实验与当前样式](overlay-glass-experiments.md)
 - [输入光标定位](caret-positioning.md)：AX 正常时读插入点；AX 树不含编辑区时使用本机屏幕合成裁剪的像素差分检测闪烁光标。

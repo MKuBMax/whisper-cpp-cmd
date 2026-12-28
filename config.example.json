@@ -1,9 +1,7 @@
 {
-  "current_model": "large-v3",
+  "current_model": "whisper-large-v3-turbo-asr-fp16",
   "language": "zh",
   "sample_rate": 16000,
-  "whisper_cli_path": "",
-  "n_threads": 8,
   "auto_release_minutes": 10,
   "min_duration": 0.3,
   "block_size": 256,

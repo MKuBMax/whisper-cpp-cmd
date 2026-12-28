@@ -11,7 +11,6 @@ DEV 的 bundle 身份仅用于系统授权隔离。首次启动时会把旧的
 from __future__ import annotations
 
 import os
-import shutil
 import sys
 from typing import Optional
 
@@ -22,8 +21,6 @@ DEV_BUNDLE_ID = "com.mkbm.cmdtalk.dev"
 LEGACY_DATA_DIR_NAME = "WhisperCppCmd"
 DATA_DIR_ENV = "CMDTALK_DATA_DIR"
 LEGACY_DATA_DIR_ENV = "WHISPER_CPP_CMD_DATA_DIR"
-CLI_PATH_ENV = "CMDTALK_WHISPER_CLI"
-LEGACY_CLI_PATH_ENV = "WHISPER_CPP_CMD_WHISPER_CLI"
 
 
 def project_root() -> str:
@@ -193,37 +190,6 @@ def app_executable() -> Optional[str]:
         if os.path.isfile(path) and os.access(path, os.X_OK):
             return path
     return None
-
-
-def bundled_whisper_cli_path() -> Optional[str]:
-    """返回 App 内置的 whisper-cli；开发包没有该资源时返回 None。"""
-    path = resource_path("whisper-runtime", "bin", "whisper-cli")
-    if os.path.isfile(path) and os.access(path, os.X_OK):
-        return path
-    return None
-
-
-def default_whisper_cli_path() -> str:
-    """按「显式环境变量 → App 内置 → 常见本机安装」顺序找 whisper-cli。"""
-    override = os.environ.get(CLI_PATH_ENV) or os.environ.get(LEGACY_CLI_PATH_ENV)
-    if override:
-        return os.path.abspath(os.path.expanduser(override))
-
-    bundled = bundled_whisper_cli_path()
-    if bundled:
-        return bundled
-
-    candidates = [
-        "/opt/homebrew/bin/whisper-cli",
-        "/usr/local/bin/whisper-cli",
-        shutil.which("whisper-cli"),
-    ]
-    for candidate in candidates:
-        if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            return candidate
-
-    # 保留一个清晰、可诊断的默认值；真正加载时会给出缺少二进制的错误。
-    return "/opt/homebrew/bin/whisper-cli"
 
 
 def ensure_runtime_dirs() -> None:

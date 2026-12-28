@@ -48,7 +48,7 @@ _EXIT_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 def install_exit_signal_handlers(app):
     """注册退出信号处理：SIGINT/SIGTERM/SIGHUP 都触发 graceful shutdown。
 
-    确保 kill、终端关闭等场景下 whisper-server 子进程被清理，避免泄漏
+    确保 kill、终端关闭等场景下推理 worker 子进程被清理，避免泄漏
     （此前只处理 SIGINT；kill 默认发的 SIGTERM 会直接终止而不清理子进程）。
     """
     logger = logging.getLogger(__name__)
@@ -66,10 +66,11 @@ def main():
     """主函数"""
     setup_logging()
 
-    # 防线1：建 app 前先回收上次崩溃/kill -9 遗留的孤儿 whisper-server（~3GB/个）
+    # 防线1：建 app 前回收旧版 whisper-server、MLX worker 和音频 worker 孤儿。
     from config.settings import Settings
     from core import process_guard
     process_guard.reclaim_orphan_servers(os.path.abspath(Settings.load().models_dir))
+    process_guard.reclaim_orphan_mlx_workers()
     # 同理回收遗留的孤儿 audio worker（卡在 native Pa_* 的采集子进程，占着麦克风）
     process_guard.reclaim_audio_workers()
 

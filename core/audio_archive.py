@@ -48,8 +48,8 @@ class AudioArchive:
     ) -> AudioArchiveEntry:
         """保存原始、送入引擎和可选 VAD 后的 WAV，并写入待完成元数据。
 
-        ``audio`` 保持为送入 whisper-server 的 WAV（也就是服务端 VAD 之前
-        的输入），这样现有的 ``audio_path`` 语义和旧记录完全兼容。
+        ``audio`` 保存为送入模型前、MLX VAD 之前的 WAV，便于对照原始采集和
+        VAD 裁剪后的实际模型输入。
         """
         os.makedirs(self.directory, mode=0o700, exist_ok=True)
         os.chmod(self.directory, 0o700)

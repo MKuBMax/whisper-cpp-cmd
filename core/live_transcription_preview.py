@@ -44,7 +44,7 @@ class LiveTranscriptionPreview:
     """Recognize completed speech phrases from the active audio buffer.
 
     A Silero VAD pass finds phrases followed by a short pause.  Each phrase is
-    decoded by the already-loaded local whisper-server.  The live worker never
+    decoded by the already-loaded local MLX Audio worker. The live worker never
     consumes or clears capture audio, and final dictation remains authoritative.
     """
 
@@ -89,7 +89,7 @@ class LiveTranscriptionPreview:
 
     def stop(self, timeout: float = 1.0, *, publish_pending: bool = False) -> None:
         if publish_pending:
-            # A phrase may already be in whisper-server when the user releases
+            # A phrase may already be in the MLX Audio worker when the user releases
             # the hotkey. Let that one completed decode reach the overlay; do
             # not start another phrase after stop is requested.
             self._publish_pending.set()
@@ -102,10 +102,15 @@ class LiveTranscriptionPreview:
 
     def _run(self) -> None:
         try:
-            self._extractor = self._create_extractor()
             while not self._stop.wait(_POLL_SECONDS):
                 if not self.model_engine.is_loaded:
+                    # A cold backend is warmed in parallel with recording.
+                    # Keep the preview worker alive until that load finishes
+                    # instead of treating the expected startup window as an
+                    # unavailable-preview error.
                     continue
+                if self._extractor is None:
+                    self._extractor = self._create_extractor()
                 self._decode_completed_phrase()
         except Exception as exc:
             logger.warning("实时识别预览不可用：%s", exc, exc_info=True)
@@ -123,19 +128,9 @@ class LiveTranscriptionPreview:
                     logger.debug("释放实时预览 VAD 失败", exc_info=True)
 
     def _create_extractor(self) -> VADAudioExtractor:
-        backend = getattr(self.model_engine, "_backend", None)
-        resolve_vad = getattr(backend, "_resolve_vad_model", None)
-        runtime_binary = getattr(backend, "_server_path", None)
-        if not callable(resolve_vad) or not runtime_binary:
-            raise RuntimeError("whisper.cpp VAD runtime 不可用")
-        model_path = resolve_vad()
-        if not model_path:
-            raise RuntimeError("Silero VAD 模型不可用")
-        return VADAudioExtractor(
-            model_path,
-            runtime_binary=runtime_binary,
-            n_threads=2,
-        )
+        if not self.model_engine.is_loaded:
+            raise RuntimeError("MLX Audio worker 不可用")
+        return VADAudioExtractor(self.model_engine)
 
     def _decode_completed_phrase(self) -> None:
         source = self.audio_source.get_buffer_from(self._cursor)

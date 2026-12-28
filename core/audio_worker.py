@@ -550,7 +550,7 @@ class AudioWorker:
     # ---- 入口 ----
     def run(self) -> None:
         logger.info("audio worker 启动：pid=%s", os.getpid())
-        # ready 握手：主进程等到此帧才认为 worker 就绪（照搬 whisper-server 健康轮询模式）
+        # ready 握手：主进程等到此帧才认为音频 worker 就绪。
         self._send_json({"ready": True, "pid": os.getpid()})
         self._cmd_thread.start()
         # 主线程阻塞至 shutdown / stdin EOF

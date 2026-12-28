@@ -1,5 +1,6 @@
 """Settings load/save 往返与健壮性单测（顺带覆盖 A2 原子写）。"""
 
+import json
 import os
 
 from config.settings import Settings
@@ -7,14 +8,14 @@ from config.settings import Settings
 
 def test_defaults_when_file_missing(tmp_path):
     s = Settings.load(str(tmp_path / "nope.json"))
-    assert s.current_model == "large-v3"
+    assert s.current_model == "whisper-large-v3-turbo-asr-fp16"
     assert s.language == "zh"
 
 
 def test_round_trip(tmp_path):
     path = str(tmp_path / "config.json")
     s = Settings()
-    s.current_model = "large-v3-turbo"
+    s.current_model = "whisper-large-v3-turbo-asr-fp16"
     s.language = "en"
     s.auto_paste = False
     s.audio_device_name = "外接麦克风"
@@ -24,10 +25,46 @@ def test_round_trip(tmp_path):
     assert not os.path.exists(path + ".tmp")
 
     loaded = Settings.load(path)
-    assert loaded.current_model == "large-v3-turbo"
+    assert loaded.current_model == "whisper-large-v3-turbo-asr-fp16"
     assert loaded.language == "en"
     assert loaded.auto_paste is False
     assert loaded.audio_device_name == "外接麦克风"
+
+
+def test_legacy_whisper_cpp_model_selection_moves_to_mlx_recommendation(tmp_path):
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    (models_dir / "ggml-large-v3-turbo.bin").write_bytes(b"legacy")
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({
+        "models_dir": str(models_dir),
+        "current_model": "large-v3-turbo",
+    }), encoding="utf-8")
+
+    loaded = Settings.load(str(config))
+
+    assert loaded.current_model == "whisper-large-v3-turbo-asr-fp16"
+    assert (models_dir / "ggml-large-v3-turbo.bin").is_file()
+
+
+def test_valid_mlx_model_with_legacy_name_is_preserved(tmp_path):
+    models_dir = tmp_path / "models"
+    model_dir = models_dir / "large-v3-turbo"
+    model_dir.mkdir(parents=True)
+    (model_dir / "config.json").write_text("{}", encoding="utf-8")
+    (model_dir / "cmdtalk_model.json").write_text(
+        '{"engine":"mlx-audio","repo_id":"test/model"}', encoding="utf-8"
+    )
+    (model_dir / "weights.safetensors").write_bytes(b"weights")
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({
+        "models_dir": str(models_dir),
+        "current_model": "large-v3-turbo",
+    }), encoding="utf-8")
+
+    loaded = Settings.load(str(config))
+
+    assert loaded.current_model == "large-v3-turbo"
 
 
 def test_invalid_json_falls_back_to_defaults(tmp_path):
@@ -35,7 +72,7 @@ def test_invalid_json_falls_back_to_defaults(tmp_path):
     bad.write_text("{not valid json", encoding="utf-8")
     s = Settings.load(str(bad))
     # 异常被吞掉并回退默认值
-    assert s.current_model == "large-v3"
+    assert s.current_model == "whisper-large-v3-turbo-asr-fp16"
 
 
 def test_glossary_terms_reads_filters_and_dedups(tmp_path):
@@ -84,7 +121,7 @@ def test_load_coerces_unsafe_boolean_and_numeric_values(tmp_path):
         "{"
         '"update_check_enabled": "false", '
         '"onboarding_completed": "false", '
-        '"n_threads": "not-a-number", '
+        '"whisper_cli_path": "/old/whisper-cli", '
         '"auto_release_minutes": -4, '
         '"current_model": "../outside"'
         "}",
@@ -95,9 +132,8 @@ def test_load_coerces_unsafe_boolean_and_numeric_values(tmp_path):
 
     assert loaded.update_check_enabled is False
     assert loaded.onboarding_completed is False
-    assert loaded.n_threads == 8
     assert loaded.auto_release_minutes == 0
-    assert loaded.current_model == "large-v3"
+    assert loaded.current_model == "whisper-large-v3-turbo-asr-fp16"
     assert loaded.sample_rate == 16_000
 
 

@@ -18,7 +18,7 @@ P2 中以下能力已经合并到 main：
 - 可配置热键。
 - 录音浮窗。
 - perf.jsonl 性能记录。
-- VAD 和 whisper-server 进程清理。
+- VAD 和推理 worker 进程清理。
 - controller 显式状态机。
 - 音频采集子进程隔离和自愈。
 - 系统音频参考消除（录音时抓系统输出做参考压制串音，不改系统音量）。
@@ -37,8 +37,8 @@ P2 中以下能力已经合并到 main：
 当前基础分发目标是 Apple Silicon 同事之间共享 standalone zip：
 
 - package_app.sh 使用 py2app standalone 模式构建，不依赖同事电脑上的 Python、Homebrew 或项目源码。
-- whisper-cli、whisper-server 及其 arm64 动态库随 App 提供。
-- Whisper 模型不随包提供，由使用者自行下载到 ~/Library/Application Support/CmdTalk/models/。
+- MLX Audio、MLX 和推理依赖随 App 提供；whisper.cpp、ggml 和 Homebrew runtime 已移除。
+- Whisper 模型不随包提供，由 App 下载到 ~/Library/Application Support/CmdTalk/models/。
 - 配置、历史、术语表和日志写入用户 Library，不写入 .app。
 - 默认测试包使用 ad hoc 签名，只作为内部早期分发；配置 Developer ID 和 notarization profile 后可构建正式签名公证包，构建目标暂限 Apple Silicon。
 - 更新安装只对 standalone 包开启：下载后的 GitHub zip 会做 HTTPS 主机、解压路径、App 结构和签名校验；当前 App 退出后由独立 helper 替换，保留 `.previous`，启动失败时保留 `.failed.*` 并恢复旧版本。
@@ -77,11 +77,11 @@ P2 中以下能力已经合并到 main：
 
 ## 明确不做
 
-- CoreML：当前 whisper.cpp 构建链不支持且收益不明确。
+- CoreML：当前推理使用 MLX on Apple Silicon，不维护第二套 CoreML 引擎。
 - 音频流式上传。
 - 强制额外本地服务。
 - 模型完整性魔数校验、磁盘满预检等低概率复杂防御。
 - 常驻 VAD 录音：会让麦克风指示灯常亮，违反按需激活。
 - 默认云端 LLM Polish。
 - 会议分离、双通道系统音频和多引擎维护。
-- 模型微调：whisper.cpp 是推理引擎，不提供项目所需的微调链路。
+- 模型微调：当前产品只使用上游本地模型，不维护训练链路。

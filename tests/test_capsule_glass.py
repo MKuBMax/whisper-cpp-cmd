@@ -1,4 +1,4 @@
-"""系统液态玻璃回归：NSGlassEffectView 承载胶囊，无自绘采样管线。"""
+"""录音胶囊回归：固定浅色半透明皮肤，不依赖系统外观材质。"""
 import AppKit
 
 import ui.overlay_window as ov
@@ -9,15 +9,15 @@ def test_capsule_geometry_grown_for_glass():
     assert ov._HEIGHT == 40
 
 
-def test_capsule_uses_system_glass():
+def test_capsule_uses_fixed_layer_backed_skin():
     app = ov.RecordingOverlay.alloc().init()
     try:
-        panel = app._panel
-        glass = panel.contentView()
-        assert isinstance(glass, AppKit.NSGlassEffectView)
-        assert glass.style() == AppKit.NSGlassEffectViewStyleRegular
-        content = glass.contentView()
-        assert content is not None
+        background = app._panel.contentView()
+        assert isinstance(background, AppKit.NSView)
+        assert not isinstance(background, AppKit.NSGlassEffectView)
+        assert background.wantsLayer()
+        assert background.layer().cornerRadius() == ov._HEIGHT / 2
+        content = background.subviews()[0]
         assert len(content.subviews()) == 4
     finally:
         try:

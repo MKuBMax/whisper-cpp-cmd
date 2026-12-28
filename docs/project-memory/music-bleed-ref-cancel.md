@@ -23,7 +23,7 @@
 ## 调研结论
 
 - FFT 谱降噪对音乐/人声串音基本无效。
-- whisper-server 没有可直接解决该问题的降噪开关。
+- 原有 whisper-server 没有可直接解决该问题的降噪开关；当前 MLX 推理仍沿用同一段预处理参考消除。
 - sounddevice/PortAudio 不能直接打开 macOS Voice Processing。
 - VPIO/AEC 未采用：本机播放的是第三方内容，不是自身引擎播放。
 - 录音中改系统音量（ducking）会打断用户，已删除。

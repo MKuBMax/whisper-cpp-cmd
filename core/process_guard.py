@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-孤儿 whisper-server 进程回收（防线1）。
+回收推理和音频 worker 孤儿进程（防线1）。
 
-app 异常退出（Cmd+Q 走 NSApplication 默认流程 / 崩溃 / kill -9）时，whisper-server
-子进程会变成孤儿（PPID 被 launchd 收养为 1），每份模型泄漏 ~3GB。本模块在 app 启动
-早期扫描并回收这些残留——这是唯一能救 kill -9 / 崩溃 / 首次部署前遗留的方式。
+当前 MLX Audio worker 与音频采集 worker 都是 App 子进程。启动期会回收上一
+进程崩溃后遗留的 worker；同时保留对旧版本 whisper-server 的一次性识别，防止
+升级时旧 server 继续占用内存。
 
 匹配策略（双重判断，安全优先）：
 - 命令行 -m 含本项目 models 目录的绝对路径（强项目归属证据，排除别人跑别的模型）
@@ -122,7 +122,7 @@ def reclaim_orphan_servers(
     models_dir_abs: str,
     ps_runner: Optional[Callable[[], str]] = None,
 ) -> List[Tuple[int, int, str]]:
-    """启动期自愈：扫描并回收本项目遗留的孤儿 whisper-server。
+    """兼容清理旧版本遗留的 whisper-server；当前识别不再启动它。
 
     main() 在创建 VoiceInputApp 之前调用。失败仅记日志不抛（防线2 仍会兜住后续）。
     返回回收到的孤儿列表。
@@ -144,7 +144,8 @@ def reclaim_orphan_servers(
 # 时不读 stdin，主进程被 kill -9 后它会残留为孤儿，占着麦克风/AudioUnit。启动期扫一次清掉。
 # ---------------------------------------------------------------------------
 _AUDIO_WORKER_MARKER = "core.audio_worker"
-_AUDIO_WORKER_FLAG = "--whispercpp-audio-worker"
+_AUDIO_WORKER_FLAG = "--cmdtalk-audio-worker"
+_LEGACY_AUDIO_WORKER_FLAG = "--whispercpp-audio-worker"
 
 
 def list_audio_worker_processes(
@@ -165,6 +166,7 @@ def list_audio_worker_processes(
         if (
             (_AUDIO_WORKER_MARKER in cmdline and " -m " in cmdline)
             or _AUDIO_WORKER_FLAG in cmdline
+            or _LEGACY_AUDIO_WORKER_FLAG in cmdline
         ):
             results.append((pid, ppid, cmdline))
     return results
@@ -192,4 +194,47 @@ def reclaim_audio_workers(
             logger.info("已回收孤儿 audio worker：pid=%s", pid)
         else:
             logger.error("回收孤儿 audio worker 失败：pid=%s（需手动 kill）", pid)
+    return orphans
+
+
+_MLX_WORKER_FLAG = "--cmdtalk-mlx-worker"
+_MLX_WORKER_MARKER = "core.mlx_worker"
+
+
+def list_mlx_worker_processes(
+    ps_runner: Optional[Callable[[], str]] = None,
+) -> List[Tuple[int, int, str]]:
+    """返回当前项目的持久 MLX Audio 推理 worker。"""
+    out = (ps_runner or _default_ps_runner)()
+    results: List[Tuple[int, int, str]] = []
+    for line in out.splitlines()[1:]:
+        parts = line.split(None, 2)
+        if len(parts) < 3:
+            continue
+        try:
+            pid, ppid = int(parts[0]), int(parts[1])
+        except ValueError:
+            continue
+        cmdline = parts[2]
+        if _MLX_WORKER_FLAG in cmdline or (
+            _MLX_WORKER_MARKER in cmdline and " -m " in cmdline
+        ):
+            results.append((pid, ppid, cmdline))
+    return results
+
+
+def reclaim_orphan_mlx_workers(
+    ps_runner: Optional[Callable[[], str]] = None,
+) -> List[Tuple[int, int, str]]:
+    """Kill MLX workers whose parent App exited or crashed."""
+    orphans = [
+        process for process in list_mlx_worker_processes(ps_runner)
+        if process[1] == 1
+    ]
+    for pid, _ppid, cmdline in orphans:
+        logger.warning("发现孤儿 MLX worker：pid=%s cmdline=%s", pid, cmdline)
+        if kill_pid(pid):
+            logger.info("已回收孤儿 MLX worker：pid=%s", pid)
+        else:
+            logger.error("回收孤儿 MLX worker 失败：pid=%s（需手动 kill）", pid)
     return orphans

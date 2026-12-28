@@ -55,7 +55,7 @@ def test_find_orphans_skips_unrelated_whisper_server():
 
 def test_list_audio_worker_processes_accepts_standalone_flag():
     ps = """  PID  PPID COMMAND
-12349     1 /tmp/CmdTalk.app/Contents/MacOS/CmdTalk --whispercpp-audio-worker --config '{}'
+12349     1 /tmp/CmdTalk.app/Contents/MacOS/CmdTalk --cmdtalk-audio-worker --config '{}'
 12350     1 /usr/bin/python3 -m core.audio_worker --config '{}'
 12351     1 /usr/bin/python3 -m unrelated.worker
 """
@@ -66,6 +66,29 @@ def test_list_audio_worker_processes_accepts_standalone_flag():
         )
     ]
     assert pids == [12349, 12350]
+
+
+def test_list_mlx_worker_processes_accepts_dev_and_standalone_forms():
+    ps = """  PID  PPID COMMAND
+12352     1 /tmp/CmdTalk.app/Contents/MacOS/CmdTalk --cmdtalk-mlx-worker --models-dir /tmp/models
+12353   500 /path/python -m core.mlx_worker --models-dir /tmp/models
+12354     1 /path/python -m unrelated.worker
+12355   500 /tmp/CmdTalk.app/Contents/MacOS/CmdTalk --cmdtalk-mlx-worker
+"""
+    processes = process_guard.list_mlx_worker_processes(ps_runner=lambda: ps)
+    assert [pid for pid, _ppid, _command in processes] == [12352, 12353, 12355]
+
+
+def test_reclaim_orphan_mlx_workers_only_kills_ppid_one(monkeypatch):
+    ps = """  PID  PPID COMMAND
+12352     1 /tmp/CmdTalk.app/Contents/MacOS/CmdTalk --cmdtalk-mlx-worker
+12353   500 /path/python -m core.mlx_worker
+"""
+    killed = []
+    monkeypatch.setattr(process_guard, "kill_pid", lambda pid: killed.append(pid) or True)
+    result = process_guard.reclaim_orphan_mlx_workers(ps_runner=lambda: ps)
+    assert [pid for pid, _ppid, _command in result] == [12352]
+    assert killed == [12352]
 
 
 # ---------------- kill_pid ----------------

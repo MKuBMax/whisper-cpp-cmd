@@ -30,15 +30,12 @@ class PipelineConfig:
     processor: ProcessorConfig = None
     output: OutputConfig = None
     clipboard: ClipboardConfig = None
-    model_backend: str = 'whisper-cli'
+    model_backend: str = 'mlx-audio'
     model_path: str = ''
     model_name: str = ''
     language: str = 'zh'
-    n_threads: int = 8
-    cli_path: str = '/opt/homebrew/bin/whisper-cli'
     transcription_timeout: float = 120.0
     use_vad: bool = False
-    vad_model: str = ''
     transcription_prompt: str = ''
     ref_cancel: bool = False
     ref_audio: Optional[object] = None
@@ -142,11 +139,8 @@ class Pipeline:
             model_name=self.config.model_name,
             backend=self.config.model_backend,
             language=self.config.language,
-            n_threads=self.config.n_threads,
-            cli_path=self.config.cli_path,
             transcription_timeout=self.config.transcription_timeout,
             use_vad=self.config.use_vad,
-            vad_model=self.config.vad_model,
             initial_prompt=self.config.transcription_prompt,
             transcription_prompt=self.config.transcription_prompt,
             trace=self.trace,
@@ -347,13 +341,12 @@ class Pipeline:
                 self.before_transcribe()
                 mark_stage("backend_wait")
 
-            # whisper-server applies Silero VAD inside its own process and does
-            # not expose the reduced waveform.  Materialize the same speech
-            # segments for the archive; a failure here must never block the
-            # actual recognition request.
+            # VAD runs in the resident MLX worker. Keep both the processed input
+            # and the exact speech-only waveform in the local archive.
             vad_audio = None
             vad_segments = ()
             vad_applied = False
+            transcription_audio = processed_audio
             if self.config.use_vad:
                 try:
                     vad_result = self.model_engine.extract_vad_audio(
@@ -364,6 +357,7 @@ class Pipeline:
                         vad_audio = vad_result.audio
                         vad_segments = vad_result.segments
                         vad_applied = True
+                        transcription_audio = vad_audio
                         logger.info(
                             "VAD 归档音频生成：segments=%s duration=%.2fs",
                             len(vad_segments),
@@ -380,7 +374,7 @@ class Pipeline:
                     {
                         "model": self.config.model_name,
                         "language": self.config.language,
-                        "backend": "whisper-server",
+                        "backend": "mlx-audio",
                         "use_vad": bool(self.config.use_vad),
                         "ref_cancel_enabled": bool(self.config.ref_cancel),
                         "ref_cancel_applied": ref_cancel_applied,
@@ -388,7 +382,7 @@ class Pipeline:
                         "recording_duration_seconds": round(duration, 3),
                         "processor_normalize": bool(self.processor.config.normalize),
                         "processor_remove_silence": bool(self.processor.config.remove_silence),
-                        "model_input_stage": "after_ref_cancel_and_processor_before_server_vad",
+                        "model_input_stage": "after_ref_cancel_and_processor_before_mlx_vad",
                         "vad_applied": vad_applied,
                         "vad_source": "model_input" if vad_applied else None,
                         "trace_id": trace.trace_id if isinstance(trace, DictationTrace) else None,
@@ -402,9 +396,13 @@ class Pipeline:
             mark_stage("archive")
             transcribe_start = time.time()
             result = self.model_engine.transcribe(
-                processed_audio,
+                transcription_audio,
                 trace=trace,
-                audio_path=archive_entry.audio_path if archive_entry is not None else None,
+                audio_path=(
+                    archive_entry.vad_audio_path
+                    if archive_entry is not None and vad_applied and archive_entry.vad_audio_path
+                    else archive_entry.audio_path if archive_entry is not None else None
+                ),
             )
             mark_stage("transcribe")
             if archive_entry is not None:

@@ -1,7 +1,7 @@
 """main.install_exit_signal_handlers 单测。
 
 确保 SIGINT/SIGTERM/SIGHUP 都注册了 graceful shutdown 处理，
-避免 kill / 终端关闭时 whisper-server 子进程泄漏。
+避免 kill / 终端关闭时推理 worker 子进程泄漏。
 """
 
 import signal as sigmod

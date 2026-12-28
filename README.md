@@ -7,7 +7,7 @@ CmdTalk 是一个本地优先的 macOS 菜单栏语音输入工具。
 
 ## 功能
 
-- 基于 whisper.cpp 在本机完成语音转写
+- 使用 MLX Audio Whisper 在 Apple Silicon 本机完成语音转写，推理 worker 常驻并可自动重启
 - 默认使用中文识别，并支持切换模型、识别语言和中文简繁体输出
 - 默认采用“松开后一次识别”的快速模式；旧的预览配置也会在松开时安全交付最终结果
 - 可选 Silero VAD 静音裁剪
@@ -25,20 +25,20 @@ CmdTalk 是一个本地优先的 macOS 菜单栏语音输入工具。
 当前提供 Apple Silicon（arm64）测试版，可在 [Releases](https://github.com/MKuBMax/whisper-cpp-cmd/releases) 下载。
 
 1. 将 `CmdTalk.app` 拖到“应用程序”文件夹并启动。
-2. 在欢迎窗口点击“下载推荐模型”，等待 `large-v3-turbo` 下载完成。模型保存在：
+2. 打开“听写”页的模型下拉菜单，选择“下载 Whisper Turbo…”，等待约 1.6 GB 的模型下载完成。下载完成后 App 会自动加载模型。模型保存在：
 
    ```text
    ~/Library/Application Support/CmdTalk/models/
    ```
 
-   也可以把其他 whisper.cpp GGML 模型放入这个目录后在窗口或菜单栏切换。
+   旧 GGML 模型不能由 MLX Audio 使用；新模型目录含 `cmdtalk_model.json`、`config.json` 和 safetensors 权重。
 3. 按窗口提示允许麦克风和辅助功能权限。辅助功能权限用于监听右 Command 和确认当前输入框；输入监控权限只在系统要求时补充开启。
 4. 在任意可编辑输入框中按住右 Command 说话，松开后文字会输入到录音开始时的光标。桌面、Finder、密码框等无法确认光标的位置会自动复制到剪贴板。
-5. 从菜单栏图标或 Dock 重新打开主窗口，可切换麦克风、识别语言、模型和其他偏好。默认语言为“中文”；需要中英混合内容时可手动选择“自动识别（多语言）”。
+5. 从菜单栏图标或 Dock 重新打开主窗口，可切换麦克风、识别语言、模型和其他偏好。默认语言为“中文”；需要中英混合内容时可手动选择“自动识别（多语言）”。模型下拉菜单也可重新加载 Turbo，或在下载期间取消下载。
 
-模型下载页面：[whisper.cpp Models](https://huggingface.co/ggerganov/whisper.cpp/tree/main)
+模型下载页面：[MLX Whisper Large v3 Turbo](https://huggingface.co/mlx-community/whisper-large-v3-turbo-asr-fp16)
 
-启用 VAD 时，App 会在本地模型目录中使用 Silero VAD 模型；也可以在菜单栏中关闭 VAD。停止录音后还会做一次保守的空录音保护：只跳过数字静音/无效采样，模型返回的非空结果不会因为置信度被拦截。
+启用 VAD 时，App 在 MLX worker 中加载 MLX Audio Silero VAD；实时预览也复用同一 worker。首次运行需要下载 Whisper 模型，VAD 权重会在首次需要时单独下载。识别完成后，模型和音频都留在本机。停止录音后还会做一次保守的空录音保护：只跳过数字静音/无效采样，模型返回的非空结果不会因为置信度被拦截。
 
 “统计面板”读取本地 `logs/perf.jsonl`，展示听写次数、成功率、处理耗时/首字延迟/RTF 的 p50 与 p95、失败原因分类和最近 7 天使用量；选中单次听写可查看分段耗时、关联音频和日志片段。所有数据都在本机，不会上报。App 默认每天后台检查一次 GitHub Releases，只有发现新版本才提示；可以在设置窗口关闭自动检查。
 
@@ -104,13 +104,13 @@ bash ship_app.sh
 bash build_app.sh
 ```
 
-构建机需要 Apple Silicon、项目 `.venv-arm64`、Homebrew 的 `whisper-cpp`/`libomp`、CMake 和网络连接。生成的 zip 位于：
+构建机需要 Apple Silicon、macOS 27 或更新版本、项目 `.venv-arm64` 和网络连接。生成的 zip 位于：
 
 ```text
 release/CmdTalk-macOS-arm64.zip
 ```
 
-分发包已经包含 Python 依赖、whisper.cpp 运行时和 ggml backend，但不包含体积较大的 Whisper 模型；同事不需要安装 Homebrew。
+分发包已经包含 Python、MLX Audio、MLX 和推理依赖，但不包含约 1.6 GB 的 Whisper 模型；首次启动时由 App 从 Hugging Face 下载模型。同事不需要安装 Homebrew。
 
 版本号统一保存在仓库根目录的 `VERSION`（当前值以该文件为准）。构建时可以用 `CMDTALK_VERSION=1.2.3` 临时覆盖；必须是三段 SemVer，预发布标签可选。旧变量 `WHISPER_CPP_CMD_VERSION` 仍兼容。
 
@@ -131,7 +131,7 @@ bash package_app.sh
 
 ## 隐私
 
-录音和转写全部在本机完成，不上传音频或转写文本，也没有遥测和云端 LLM。模型、配置、历史记录和日志保存在本机：
+录音和转写全部在本机完成，音频和转写文本不会上传，也没有遥测和云端 LLM。首次下载模型需要联网；模型、配置、历史记录和日志保存在本机：
 
 ```text
 ~/Library/Application Support/CmdTalk/

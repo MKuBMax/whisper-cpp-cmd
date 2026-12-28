@@ -46,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 _PROJECT_DIR = project_root()
 _LOG_DIR = logs_dir()
-_AUDIO_WORKER_FLAG = "--whispercpp-audio-worker"
+_AUDIO_WORKER_FLAG = "--cmdtalk-audio-worker"
 
 # 命令 ack 超时。worker 内部 open 5s / abort 3s，加上 abandon 兜底（最坏 6s）排在前序
 # op 之后，start 可能要等到前序 abandon 跑完——故 open 类给足余量。真正卡死时触发 respawn。
@@ -192,7 +192,7 @@ class AudioSource:
         """spawn 一个新 worker + 起 reader + 等 ready。每次 respawn 都调它。"""
         ensure_runtime_dirs()
         os.makedirs(_LOG_DIR, exist_ok=True)
-        log_path = os.path.join(_LOG_DIR, f"whisper-audio-worker-{int(time.time())}.log")
+        log_path = os.path.join(_LOG_DIR, f"cmdtalk-audio-worker-{int(time.time())}.log")
         # respawn 时关掉旧日志文件句柄
         if self._worker_log_file is not None:
             try:

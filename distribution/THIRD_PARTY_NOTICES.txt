@@ -1,15 +1,18 @@
-CmdTalk 分发包内置了 whisper.cpp / ggml 的 arm64 二进制运行时。
+CmdTalk 分发包内置以下本地推理组件：
 
-上游项目：
-- whisper.cpp: https://github.com/ggml-org/whisper.cpp
-- ggml: https://github.com/ggml-org/ggml
+- MLX Audio: https://github.com/Neywa-Labs/mlx-audio
+  MIT License。版权和许可信息以对应发布版本中的 LICENSE 为准。
+- MLX: https://github.com/ml-explore/mlx
+  MIT License。Copyright © 2023 Apple Inc. 许可信息以对应发布版本中的 LICENSE 为准。
 
-这些上游项目使用 MIT License。对应的上游许可证和版权信息以发布版本仓库为准。
+Whisper 模型权重不随 App 分发。首次启动时由用户从 Hugging Face 下载：
+- 模型：mlx-community/whisper-large-v3-turbo-asr-fp16
+- 页面：https://huggingface.co/mlx-community/whisper-large-v3-turbo-asr-fp16
+- 权重相关许可与使用条款以模型仓库和其原始模型卡为准。
 
-CmdTalk 还使用 Silero VAD 模型：
-- 模型文件：models/ggml-silero-v6.2.0.bin
-- 来源：https://huggingface.co/ggml-org/whisper-vad
-- 许可证：MIT License
+MLX Audio Silero VAD 权重也不随 App 分发；启用 VAD 或实时预览时按需下载：
+- 模型：mlx-community/silero-vad
+- 页面：https://huggingface.co/mlx-community/silero-vad
+- 许可证：MIT License（以模型仓库发布信息为准）。
 
-该模型为转换为 ggml 格式的 Silero VAD 模型，用于本项目的语音活动检测。
-模型来源页面中的许可证和版权信息以其发布版本为准。
+第三方组件和模型仅在本机推理。完整的 Python 依赖许可随对应上游发行包提供。

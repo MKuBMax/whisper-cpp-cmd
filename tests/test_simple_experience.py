@@ -1,11 +1,11 @@
 """Regressions for the simple dictation contract and first-run model setup."""
-import io
+import json
 import threading
 from types import SimpleNamespace
 
 from config.settings import Settings
 from core.clipboard import Clipboard
-from core.model_download import ModelDownload, RECOMMENDED_MODEL
+from core.model_download import ModelDownload, RECOMMENDED_MODEL, _progress_class
 
 
 def _stub_probe_log(monkeypatch, clipboard, snapshots):
@@ -89,23 +89,43 @@ def test_preview_mode_migrates_even_after_experience_version(tmp_path):
     assert settings.dictation_mode == "quick"
 
 
-def test_vad_and_partial_downloads_are_not_speech_models(tmp_path):
+def _write_mlx_model(directory, name=RECOMMENDED_MODEL):
+    model_dir = directory / name
+    model_dir.mkdir(parents=True)
+    (model_dir / "config.json").write_text("{}", encoding="utf-8")
+    (model_dir / "model.safetensors").write_bytes(b"weights")
+    (model_dir / "cmdtalk_model.json").write_text(
+        json.dumps({"engine": "mlx-audio", "repo_id": "mlx-community/test"}),
+        encoding="utf-8",
+    )
+    return model_dir
+
+
+def test_legacy_ggml_and_partial_downloads_are_not_mlx_models(tmp_path):
     for name in ("ggml-silero-v6.2.0.bin", "ggml-large.bin.part", "ggml-small.bin"):
         (tmp_path / name).write_bytes(b"model")
-    assert Settings(models_dir=str(tmp_path)).list_available_models() == ["small"]
+    _write_mlx_model(tmp_path, "whisper-small")
+    assert Settings(models_dir=str(tmp_path)).list_available_models() == ["whisper-small"]
 
 
-def test_empty_model_is_not_ready(tmp_path):
+def test_missing_manifest_or_weights_is_not_ready(tmp_path):
     (tmp_path / "ggml-large-v3.bin").write_bytes(b"")
+    model_dir = tmp_path / "whisper-empty"
+    model_dir.mkdir()
+    (model_dir / "config.json").write_text("{}", encoding="utf-8")
     settings = Settings(models_dir=str(tmp_path))
-    assert not settings.model_exists("large-v3")
+    assert not settings.model_exists("whisper-empty")
     assert settings.list_available_models() == []
 
 
-def test_truncated_download_never_installs_model(tmp_path, monkeypatch):
-    class Response(io.BytesIO):
-        headers = {"Content-Length": "100"}
-    monkeypatch.setattr("core.model_download.urllib.request.urlopen", lambda *a, **k: Response(b"short"))
+def test_failed_download_never_installs_partial_model(tmp_path, monkeypatch):
+    def fail_download(*, local_dir, **_kwargs):
+        partial = __import__("pathlib").Path(local_dir)
+        partial.mkdir(parents=True)
+        (partial / "partial.safetensors").write_bytes(b"short")
+        raise OSError("network interrupted")
+
+    monkeypatch.setattr("huggingface_hub.snapshot_download", fail_download)
     downloader = ModelDownload()
     done = threading.Event()
     results = []
@@ -116,28 +136,54 @@ def test_truncated_download_never_installs_model(tmp_path, monkeypatch):
     assert not downloader.active
 
 
+def test_model_download_progress_updates_dashboard_without_terminal_bar():
+    downloader = ModelDownload()
+    updates = []
+    progress = _progress_class(downloader, lambda: updates.append(downloader.progress))
+    bar = progress(total=10, unit="B", disable=False)
+    try:
+        assert bar.disable
+        bar.update(4)
+        assert downloader.progress == 0.4
+        assert updates == [0.4]
+    finally:
+        bar.close()
+
+
 def test_model_download_installs_atomically(tmp_path, monkeypatch):
-    class Response(io.BytesIO):
-        headers = {"Content-Length": "5"}
-    monkeypatch.setattr("core.model_download.urllib.request.urlopen", lambda *a, **k: Response(b"model"))
+    def successful_download(*, repo_id, local_dir, cache_dir, **_kwargs):
+        assert repo_id == "mlx-community/whisper-large-v3-turbo-asr-fp16"
+        assert __import__("pathlib").Path(cache_dir) == tmp_path / "huggingface"
+        model_dir = __import__("pathlib").Path(local_dir)
+        model_dir.mkdir(parents=True)
+        (model_dir / "config.json").write_text("{}", encoding="utf-8")
+        (model_dir / "model.safetensors").write_bytes(b"weights")
+        return str(model_dir)
+
+    monkeypatch.setattr("huggingface_hub.snapshot_download", successful_download)
     downloader = ModelDownload()
     done = threading.Event()
     results = []
     downloader.start(tmp_path, lambda success: (results.append(success), done.set()))
     assert done.wait(3)
     assert results == [True]
-    assert (tmp_path / f"ggml-{RECOMMENDED_MODEL}.bin").read_bytes() == b"model"
-    assert not list(tmp_path.glob("*.part"))
+    settings = Settings(models_dir=str(tmp_path))
+    assert settings.model_exists(RECOMMENDED_MODEL)
+    assert settings.list_available_models() == [RECOMMENDED_MODEL]
+    assert not list(tmp_path.glob(".*.download-*"))
 
 
 def test_cancelled_download_removes_partial_and_can_retry(tmp_path, monkeypatch):
     downloader = ModelDownload()
-    class Response(io.BytesIO):
-        headers = {"Content-Length": "5"}
-        def read(self, size):
-            downloader.cancel()
-            return super().read(size)
-    monkeypatch.setattr("core.model_download.urllib.request.urlopen", lambda *a, **k: Response(b"model"))
+    def cancelled_download(*, local_dir, tqdm_class, **_kwargs):
+        partial = __import__("pathlib").Path(local_dir)
+        partial.mkdir(parents=True)
+        (partial / "partial.safetensors").write_bytes(b"partial")
+        progress = tqdm_class(total=5, unit="B", disable=True)
+        downloader.cancel()
+        progress.update(1)
+
+    monkeypatch.setattr("huggingface_hub.snapshot_download", cancelled_download)
     done = threading.Event()
     results = []
     downloader.start(tmp_path, lambda success: (results.append(success), done.set()))

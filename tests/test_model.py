@@ -1,59 +1,93 @@
-"""WhisperCliBackend 命令构造单测。
+"""MLX Audio model engine behavior without loading real model weights."""
 
-不启动真实 whisper-server，只验证 _build_server_cmd 拼出的启动参数
-（model.py 之前零测试，本文件补命令构造层）。
-"""
+import wave
 
-from core.model import WhisperCliBackend
+import numpy as np
 
-
-def _make_backend():
-    """构造 WhisperCliBackend（不启动 server），便于测 _build_server_cmd。"""
-    b = WhisperCliBackend(cli_path='/fake/bin/whisper-cli', language='zh')
-    b._model_path = '/fake/model.bin'
-    b._server_port = 12345
-    return b
+from core.model import ModelEngine, MLXAudioBackend, filter_hallucination
 
 
-def test_build_server_cmd_includes_suppress_nst():
-    """-sns 默认开：抑制静音/噪音段非语音 token 幻觉（如「。」、「谢谢观看」），听写更干净。"""
-    cmd = _make_backend()._build_server_cmd()
-    assert '-sns' in cmd
+def test_model_engine_serializes_backend_result():
+    class FakeBackend:
+        is_loaded = True
+
+        def transcribe(self, audio, **kwargs):
+            assert audio.dtype == np.float32
+            return "你好。"
+
+    engine = ModelEngine(FakeBackend())
+    engine._model_name = "whisper-large-v3-turbo-asr-fp16"
+    result = engine.transcribe(np.ones(16_000, dtype=np.float32))
+    assert result.success
+    assert result.text == "你好。"
+    assert result.model_name == "whisper-large-v3-turbo-asr-fp16"
+    assert result.duration == 1.0
 
 
-def test_build_server_cmd_core_flags():
-    """核心 flag 仍在：-m 模型 / -l 语言 / -nt 无时间戳 / --port。"""
-    cmd = _make_backend()._build_server_cmd()
-    assert '-m' in cmd and '/fake/model.bin' in cmd
-    assert '-l' in cmd and 'zh' in cmd
-    assert '-nt' in cmd
-    assert '--port' in cmd and '12345' in cmd
+def test_model_engine_empty_vad_audio_is_successful_no_speech():
+    class FakeBackend:
+        is_loaded = True
+
+        def transcribe(self, *_args, **_kwargs):
+            raise AssertionError("empty VAD output must not start inference")
+
+    engine = ModelEngine(FakeBackend())
+    engine._model_name = "model"
+    result = engine.transcribe(np.empty(0, dtype=np.float32))
+    assert result.success
+    assert not result.text
 
 
-def test_build_server_cmd_prompt_when_set():
-    """initial_prompt 非空时追加 --prompt（glossary/风格 prompt 注入路径）。"""
-    b = _make_backend()
-    b._initial_prompt = '术语：Terraform'
-    cmd = b._build_server_cmd()
-    assert '--prompt' in cmd
-    assert '术语：Terraform' in cmd
+def test_worker_argv_uses_project_venv_for_dev(monkeypatch, tmp_path):
+    python = tmp_path / ".venv-arm64" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("", encoding="utf-8")
+    monkeypatch.setattr("core.model.project_root", lambda: str(tmp_path))
+    monkeypatch.setattr("core.model.is_standalone_bundle", lambda: False)
+    backend = MLXAudioBackend(models_dir=str(tmp_path / "models"))
+    assert backend._worker_argv() == [
+        str(python), "-m", "core.mlx_worker", "--models-dir", str(tmp_path / "models")
+    ]
 
 
-def test_build_server_cmd_binds_localhost():
-    cmd = _make_backend()._build_server_cmd()
-    host_index = cmd.index('--host')
-    assert cmd[host_index + 1] == '127.0.0.1'
-    assert '0.0.0.0' not in cmd
+def test_worker_argv_uses_bundle_bootstrap_in_standalone(monkeypatch, tmp_path):
+    app = tmp_path / "CmdTalk.app/Contents/MacOS/CmdTalk"
+    app.parent.mkdir(parents=True)
+    app.write_text("", encoding="utf-8")
+    monkeypatch.setattr("core.model.is_standalone_bundle", lambda: True)
+    monkeypatch.setattr("core.model.app_executable", lambda: str(app))
+    backend = MLXAudioBackend(models_dir=str(tmp_path / "models"))
+    assert backend._worker_argv() == [
+        str(app), "--cmdtalk-mlx-worker", "--models-dir", str(tmp_path / "models")
+    ]
 
 
-def test_load_defaults_to_localhost_bind(tmp_path, monkeypatch):
-    cli = tmp_path / 'whisper-cli'
-    cli.write_text('')
-    (tmp_path / 'whisper-server').write_text('')
-    model = tmp_path / 'model.bin'
-    model.write_text('')
-    b = WhisperCliBackend(cli_path=str(cli), language='zh')
-    monkeypatch.setattr(b, '_start_server', lambda: None)
-    assert b.load(str(model)) is True
-    assert b._server_bind_host == '127.0.0.1'
-    assert b._server_client_host == '127.0.0.1'
+def test_temp_wav_is_mono_16_bit_and_private():
+    path = MLXAudioBackend._write_temp_wav(np.array([0.0, 0.5, -0.5], dtype=np.float32), 16_000)
+    try:
+        with wave.open(path, "rb") as wav:
+            assert wav.getnchannels() == 1
+            assert wav.getsampwidth() == 2
+            assert wav.getframerate() == 16_000
+            assert wav.getnframes() == 3
+        import os
+        assert os.stat(path).st_mode & 0o777 == 0o600
+    finally:
+        import os
+        os.unlink(path)
+
+
+def test_hallucination_filter_drops_only_all_silent_segments():
+    silent = filter_hallucination({
+        "text": "谢谢观看",
+        "segments": [{"no_speech_prob": 0.9, "avg_logprob": -0.7}],
+    })
+    spoken = filter_hallucination({
+        "text": "你好",
+        "segments": [
+            {"no_speech_prob": 0.9, "avg_logprob": -0.7},
+            {"no_speech_prob": 0.1, "avg_logprob": -0.1},
+        ],
+    })
+    assert silent["no_speech"] and silent["text"] == ""
+    assert not spoken["no_speech"] and spoken["text"] == "你好"

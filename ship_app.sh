@@ -54,8 +54,9 @@ if [ ! -d "$PACKAGE_APP" ]; then
   echo "❌ standalone App 未生成：$PACKAGE_APP" >&2
   exit 1
 fi
-if [ ! -x "$PACKAGE_APP/Contents/Resources/whisper-runtime/bin/whisper-cli" ]; then
-  echo "❌ standalone App 缺少内置 whisper-cli：$PACKAGE_APP" >&2
+if [ ! -d "$PACKAGE_APP/Contents/Frameworks/Python.framework" ] || \
+    [ ! -d "$PACKAGE_APP/Contents/Resources/lib" ]; then
+  echo "❌ standalone App 缺少内置 Python 或 MLX Audio 运行资源：$PACKAGE_APP" >&2
   exit 1
 fi
 

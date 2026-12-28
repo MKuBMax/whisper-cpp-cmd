@@ -13,7 +13,7 @@ import numpy as np
 
 from ui.overlay_window import (
     rms_to_bar_level,
-    _BAR_COUNT,
+    _WAVE_BAR_COUNT,
     _TICK_INTERVAL,
     _WaveformView,
 )
@@ -29,16 +29,15 @@ def test_overlay_refreshes_at_least_60fps():
 def test_rms_to_bar_level_endpoints_and_clamp():
     assert rms_to_bar_level(0.0) == 0.0
     assert rms_to_bar_level(-1.0) == 0.0
-    assert rms_to_bar_level(0.003) == 0.0     # 底噪(-50.5dB)在 floor 之下，归零
-    assert rms_to_bar_level(0.30) == 1.0      # -10.5dB 在 ceil 之上，顶满
+    assert rms_to_bar_level(0.001) == 0.0     # -60dB 在 -55dB floor 之下，归零
+    assert rms_to_bar_level(0.30) == 1.0      # -10.5dB 在 -20dB ceiling 之上，顶满
 
 
 def test_rms_to_bar_level_speech_range():
-    """按 2026-09-06 近讲复测标定：正常说话须落在中段（可见跳动），
-    大声接近顶满。ceil 从 -26dB 抬到 -12dB，此前的上限把日常说话全压满。"""
+    """近讲音量在对数映射区间内可见变化，超过强近讲上限后顶满。"""
     quiet = rms_to_bar_level(0.05)    # -26dB 正常说话低段
-    normal = rms_to_bar_level(0.10)   # -20dB 正常说话
-    loud = rms_to_bar_level(0.25)     # -12dB 大声
+    normal = rms_to_bar_level(0.08)   # -21.9dB 正常说话
+    loud = rms_to_bar_level(0.25)     # -12dB 超过 ceiling
     assert 0.6 < quiet < 0.9
     assert 0.7 < normal < 1.0
     assert loud >= 0.99
@@ -52,15 +51,16 @@ def test_rms_to_bar_level_monotonic():
 
 # ---------------- _WaveformView（波形电平历史，纯逻辑部分） ----------------
 
-def test_waveform_history_scrolls_and_caps():
-    """持续高电平：历史长度恒为 _BAR_COUNT，最新帧最大、旧零帧被挤出。"""
+def test_waveform_bars_smooth_to_current_levels():
+    """五根柱分别跟随传入的时间切片电平并平滑上升。"""
     v = _WaveformView.alloc().init()
-    assert len(v._history) == _BAR_COUNT
-    for _ in range(30):  # 远超容量，验证环形队列挤出最旧帧
-        v.setLevel_(1.0)
+    assert len(v._target) == _WAVE_BAR_COUNT
+    v.setLevels_([0.0, 0.25, 0.5, 0.75, 1.0])
+    for _ in range(30):
         v.updateSmooth()
-    assert len(v._history) == _BAR_COUNT
-    assert v._history[-1] > v._history[0]
+    assert len(v._smoothed) == _WAVE_BAR_COUNT
+    assert v._smoothed == sorted(v._smoothed)
+    assert v._smoothed[-1] > v._smoothed[0]
 
 
 def test_waveform_reset_clears_history():
@@ -69,7 +69,8 @@ def test_waveform_reset_clears_history():
         v.setLevel_(1.0)
         v.updateSmooth()
     v.resetSmooth()
-    assert list(v._history) == [0.0] * _BAR_COUNT
+    assert v._target == [0.0] * _WAVE_BAR_COUNT
+    assert v._smoothed == [0.0] * _WAVE_BAR_COUNT
 
 
 # ---------------- AudioSource.get_recent_rms（本地 buffer 计算）----------------
