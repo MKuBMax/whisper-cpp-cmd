@@ -38,12 +38,36 @@ def test_dispatch_transcribes_with_language_and_initial_prompt(monkeypatch, tmp_
         "audio_path": str(audio),
         "language": "zh",
         "initial_prompt": "CmdTalk",
+        "audio_duration_seconds": 2.1,
     }, state)
     assert result["text"] == "你好。"
     assert calls[0][0] == (str(audio),)
     assert calls[0][1]["language"] == "zh"
     assert calls[0][1]["initial_prompt"] == "CmdTalk"
     assert calls[0][1]["return_timestamps"] is True
+    assert calls[0][1]["logprob_threshold"] == -1.0
+    assert calls[0][1]["temperature"] == (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
+
+
+def test_dispatch_disables_timestamps_for_short_audio(tmp_path):
+    audio = tmp_path / "short.wav"
+    audio.write_bytes(b"wav")
+    calls = []
+
+    class FakeModel:
+        def generate(self, *args, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(text="你好。", segments=[])
+
+    state = {"stt_model": FakeModel(), "vad_model": None, "model_name": "turbo"}
+    _dispatch({
+        "operation": "transcribe",
+        "audio_path": str(audio),
+        "language": "zh",
+        "audio_duration_seconds": 0.7,
+    }, state)
+    assert calls[0]["return_timestamps"] is False
+    assert calls[0]["logprob_threshold"] is None
 
 
 def test_auto_language_is_passed_as_none(tmp_path):

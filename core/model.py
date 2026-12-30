@@ -195,6 +195,7 @@ class MLXAudioBackend:
                 audio_path=os.path.abspath(audio_path),
                 language=self.language,
                 initial_prompt=self._initial_prompt,
+                audio_duration_seconds=array.size / 16_000,
                 trace_id=(trace.trace_id if isinstance(trace, DictationTrace) else None),
             )
             gated = filter_hallucination(response)

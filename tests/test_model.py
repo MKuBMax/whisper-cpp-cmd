@@ -62,6 +62,32 @@ def test_worker_argv_uses_bundle_bootstrap_in_standalone(monkeypatch, tmp_path):
     ]
 
 
+def test_transcribe_passes_actual_input_duration_to_worker(tmp_path):
+    audio_path = tmp_path / "speech.wav"
+    audio_path.write_bytes(b"wav")
+    calls = []
+
+    class RunningProcess:
+        def poll(self):
+            return None
+
+    backend = MLXAudioBackend()
+    backend._model_path = str(tmp_path / "model")
+    backend._proc = RunningProcess()
+    backend._request = lambda operation, timeout, **payload: calls.append(
+        (operation, timeout, payload)
+    ) or {
+        "text": "你好。",
+        "segments": [{"no_speech_prob": 0.0, "avg_logprob": -0.1}],
+    }
+
+    assert backend.transcribe(
+        np.ones(32_000, dtype=np.float32), audio_path=str(audio_path)
+    ) == "你好。"
+    assert calls[0][0] == "transcribe"
+    assert calls[0][2]["audio_duration_seconds"] == 2.0
+
+
 def test_temp_wav_is_mono_16_bit_and_private():
     path = MLXAudioBackend._write_temp_wav(np.array([0.0, 0.5, -0.5], dtype=np.float32), 16_000)
     try:

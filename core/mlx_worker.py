@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import os
 import sys
 import traceback
@@ -13,6 +14,7 @@ from typing import Any
 
 
 logger = logging.getLogger("cmdtalk.mlx_worker")
+SHORT_AUDIO_NO_TIMESTAMP_SECONDS = 2.0
 
 
 def _write_response(payload: dict[str, Any]) -> None:
@@ -76,13 +78,28 @@ def _dispatch(request: dict[str, Any], state: dict[str, Any]) -> tuple[dict[str,
         language = str(request.get("language") or "auto")
         if language == "auto":
             language = None
+        return_timestamps = True
+        short_audio = False
+        try:
+            audio_duration = float(request.get("audio_duration_seconds"))
+            if math.isfinite(audio_duration) and audio_duration >= 0:
+                short_audio = audio_duration <= SHORT_AUDIO_NO_TIMESTAMP_SECONDS
+                return_timestamps = not short_audio
+        except (TypeError, ValueError):
+            pass
         output = model.generate(
             audio_path,
             language=language,
             task="transcribe",
             initial_prompt=str(request.get("initial_prompt") or "") or None,
-            temperature=0.0,
-            return_timestamps=True,
+            # Keep MLX Audio's built-in retry path available when the first
+            # decode is highly repetitive or has very low average logprob.
+            # This re-decodes the audio; it does not discard or filter output.
+            temperature=(0.0, 0.2, 0.4, 0.6, 0.8, 1.0),
+            # A low average logprob alone sent tiny clips into high-temperature
+            # decoding over padded silence. Short clips retry only on repetition.
+            logprob_threshold=None if short_audio else -1.0,
+            return_timestamps=return_timestamps,
             condition_on_previous_text=False,
         )
         return {
