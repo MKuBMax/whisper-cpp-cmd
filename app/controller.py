@@ -65,6 +65,14 @@ def _new_keyboard_listener(**callbacks):
     return SafeDarwinKeyboardListener(**callbacks)
 
 from config.settings import Settings
+from core.hotkeys import (
+    LEGACY_HOTKEY_LABELS,
+    custom_hotkey_keycode,
+    custom_hotkey_modifiers,
+    format_hotkey,
+    is_valid_hotkey,
+    parse_hotkey,
+)
 from config.paths import (
     app_executable,
     audio_archive_dir,
@@ -119,15 +127,7 @@ _WATCHDOG_POLL_INTERVAL = 5.0  # watchdog 轮询间隔
 _UPDATE_CHECK_INTERVAL_SECONDS = 24 * 60 * 60
 
 # 可配置录音触发键：名称 → 菜单标签（Key 对象由名称 getattr 得到）
-_HOTKEY_LABELS = {
-    "cmd_r": "右 Command",
-    "cmd_l": "左 Command",
-    "alt_r": "右 Option",
-    "shift_r": "右 Shift",
-    "ctrl_r": "右 Control",
-    "f13": "F13",
-    "f14": "F14",
-}
+_HOTKEY_LABELS = LEGACY_HOTKEY_LABELS
 _HOTKEY_KEYS = {name: getattr(keyboard.Key, name) for name in _HOTKEY_LABELS}
 # macOS virtual key codes used only by the release watchdog.  pynput remains
 # the source of the press/release events; Quartz is a fallback for the rare
@@ -153,6 +153,12 @@ _HOTKEY_FLAG_MASKS = {
     "shift_l": "kCGEventFlagMaskShift",
     "ctrl_r": "kCGEventFlagMaskControl",
     "ctrl_l": "kCGEventFlagMaskControl",
+}
+_HOTKEY_MODIFIER_FLAGS = {
+    "command": "kCGEventFlagMaskCommand",
+    "option": "kCGEventFlagMaskAlternate",
+    "shift": "kCGEventFlagMaskShift",
+    "control": "kCGEventFlagMaskControl",
 }
 _HOTKEY_RELEASE_POLL_SECONDS = 0.15
 
@@ -278,6 +284,7 @@ class VoiceInputApp:
         self._current_trace: DictationTrace | None = None
         self._active_trace: DictationTrace | None = None
         self._active_trace_lock = threading.Lock()
+        self._hotkey_capture_active = False
         self._hotkey_release_timer: threading.Timer | None = None
         self._dictation_queue: queue.Queue | None = None
         self._dictation_worker: threading.Thread | None = None
@@ -2066,23 +2073,93 @@ class VoiceInputApp:
         print(f"🈶 已切换中文脚本：{script}")
 
     def _get_hotkey_options(self):
-        return [
+        options = [
             {"title": label, "value": name, "selected": name == self.settings.hotkey}
             for name, label in _HOTKEY_LABELS.items()
         ]
+        if self.settings.hotkey not in _HOTKEY_LABELS:
+            options.append({
+                "title": format_hotkey(self.settings.hotkey),
+                "value": self.settings.hotkey,
+                "selected": True,
+            })
+        return options
 
     def select_hotkey(self, name: str):
-        if name not in _HOTKEY_KEYS or name == self.settings.hotkey:
+        if not is_valid_hotkey(name) or name == self.settings.hotkey:
             return
         self.settings.hotkey = name
         self.settings.save()
-        self._logger.info("热键切换：%s", name)
+        self._logger.info("热键切换：%s (%s)", name, format_hotkey(name))
         self._refresh_status_bar_dynamic_details()
-        print(f"⌨️ 热键已切换为 {_HOTKEY_LABELS.get(name, name)}（即时生效）")
+        print(f"⌨️ 热键已切换为 {format_hotkey(name)}（即时生效）")
+
+    def begin_hotkey_capture(self):
+        self._hotkey_capture_active = True
+
+    def end_hotkey_capture(self):
+        self._hotkey_capture_active = False
 
     def _hotkey_target(self):
-        """当前配置的录音触发键（pynput Key 对象）；未知值回退右 Command。"""
-        return _HOTKEY_KEYS.get(self.settings.hotkey, keyboard.Key.cmd_r)
+        """当前预设单键的 pynput 对象；自定义组合键由 keycode 匹配。"""
+        spec = parse_hotkey(getattr(self.settings, "hotkey", "cmd_r"))
+        if spec is None:
+            return keyboard.Key.cmd_r
+        if spec["kind"] == "custom":
+            return None
+        return _HOTKEY_KEYS.get(spec["name"], keyboard.Key.cmd_r)
+
+    @staticmethod
+    def _keycode_for_key(key):
+        keycode = getattr(key, "vk", None)
+        if keycode is None:
+            value = getattr(key, "value", None)
+            if isinstance(value, int):
+                keycode = value
+            elif value is not None:
+                keycode = getattr(value, "vk", None)
+        if keycode is None and getattr(key, "name", None) == "space":
+            # pynput maps the macOS Space key to Key.space (value=" ") rather
+            # than KeyCode.from_vk(49), unlike the other printable keys.
+            keycode = 49
+        try:
+            return int(keycode) if keycode is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    def _current_hotkey_modifiers(self):
+        if Quartz is None:
+            return None
+        try:
+            flags = Quartz.CGEventSourceFlagsState(
+                Quartz.kCGEventSourceStateHIDSystemState,
+            )
+        except Exception:
+            self._logger.debug("读取组合键 modifier 状态失败", exc_info=True)
+            return None
+        modifiers = set()
+        for name, flag_name in _HOTKEY_MODIFIER_FLAGS.items():
+            mask = getattr(Quartz, flag_name, None)
+            if mask is not None and flags & mask:
+                modifiers.add(name)
+        return frozenset(modifiers)
+
+    def _hotkey_matches_press(self, key):
+        spec = parse_hotkey(getattr(self.settings, "hotkey", "cmd_r"))
+        if spec is None:
+            return key == keyboard.Key.cmd_r
+        if spec["kind"] != "custom":
+            return key == self._hotkey_target()
+        if self._keycode_for_key(key) != custom_hotkey_keycode(self.settings.hotkey):
+            return False
+        modifiers = self._current_hotkey_modifiers()
+        return modifiers is not None and modifiers == custom_hotkey_modifiers(self.settings.hotkey)
+
+    def _hotkey_matches_release(self, key):
+        spec = parse_hotkey(getattr(self.settings, "hotkey", "cmd_r"))
+        if spec is not None and spec["kind"] == "custom":
+            return self._keycode_for_key(key) == custom_hotkey_keycode(self.settings.hotkey)
+        return key == self._hotkey_target()
 
     def _hotkey_is_down(self):
         """读取当前热键的物理状态，作为 pynput 释放事件的兜底。"""
@@ -2094,6 +2171,28 @@ class VoiceInputApp:
             return True
 
         hotkey_name = getattr(self.settings, "hotkey", "cmd_r")
+        spec = parse_hotkey(hotkey_name)
+        if spec is None:
+            hotkey_name = "cmd_r"
+            spec = parse_hotkey(hotkey_name)
+        if spec["kind"] == "custom":
+            try:
+                key_down = Quartz.CGEventSourceKeyState(
+                    Quartz.kCGEventSourceStateHIDSystemState,
+                    spec["keycode"],
+                )
+                flags = Quartz.CGEventSourceFlagsState(
+                    Quartz.kCGEventSourceStateHIDSystemState,
+                )
+                modifiers_down = all(
+                    bool(flags & getattr(Quartz, _HOTKEY_MODIFIER_FLAGS[name]))
+                    for name in spec["modifiers"]
+                )
+                return bool(key_down and modifiers_down)
+            except Exception:
+                self._logger.debug("读取组合键物理状态失败", exc_info=True)
+                return True
+
         flag_name = _HOTKEY_FLAG_MASKS.get(hotkey_name)
         if flag_name is not None:
             flag_mask = getattr(Quartz, flag_name, None)
@@ -2107,7 +2206,7 @@ class VoiceInputApp:
                     self._logger.debug("读取热键 modifier 状态失败", exc_info=True)
                     return True
 
-        keycode = _HOTKEY_KEYCODES.get(hotkey_name)
+        keycode = spec["keycode"] if spec["kind"] == "key" else _HOTKEY_KEYCODES.get(hotkey_name)
         if keycode is None:
             return True
         try:
@@ -2181,11 +2280,13 @@ class VoiceInputApp:
 
     def _on_press(self, key):
         """按键按下事件（pynput 监听线程）：只做轻量检查并投递事件，重操作交给 DictationWorker。"""
+        if getattr(self, "_hotkey_capture_active", False):
+            return
         if self._paused:
             return
         if self.pipeline is None:
             return
-        if key == self._hotkey_target():
+        if self._hotkey_matches_press(key):
             if self._state == "processing" or getattr(self, "_worker_busy", False):
                 return
             if getattr(self, "_pipeline_transitioning", False):
@@ -2200,18 +2301,28 @@ class VoiceInputApp:
                 self._take_active_trace(expected=trace)
                 self._logger.info("%s 按键按下忽略：DictationWorker 尚未就绪", trace.prefix("press"))
                 return
-            self._logger.info("%s 按键按下：右Command", trace.prefix("press") if trace else "[press]")
+            self._logger.info(
+                "%s 按键按下：%s",
+                trace.prefix("press") if trace else "[press]",
+                format_hotkey(self.settings.hotkey),
+            )
             self._dictation_queue.put(("press", trace))
             self._schedule_hotkey_release_watchdog(trace)
 
     def _on_release(self, key):
         """按键释放事件（pynput 监听线程）：投递事件后立即返回，不等待转录。"""
-        if key == self._hotkey_target():
+        if getattr(self, "_hotkey_capture_active", False):
+            return
+        if self._hotkey_matches_release(key):
             trace = self._take_active_trace()
             if trace is None:
                 return
             trace.mark_released()
-            self._logger.info("%s 按键释放：右Command", trace.prefix("release") if trace else "[release]")
+            self._logger.info(
+                "%s 按键释放：%s",
+                trace.prefix("release") if trace else "[release]",
+                format_hotkey(self.settings.hotkey),
+            )
             if self._dictation_queue is not None:
                 self._dictation_queue.put(("release", trace))
 

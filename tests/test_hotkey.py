@@ -19,6 +19,7 @@ def _make_app():
     app._active_trace = None
     app._hotkey_release_timer = None
     app._pipeline_transitioning = False
+    app._hotkey_capture_active = False
     app._worker_busy = False
     app._state = "idle"
     return app
@@ -32,6 +33,96 @@ def test_hotkey_target_custom():
     app = _make_app()
     app.settings.hotkey = "f13"
     assert app._hotkey_target() == keyboard.Key.f13
+
+
+def test_custom_chord_matches_only_its_key_and_modifiers(monkeypatch):
+    app = _make_app()
+    app.settings.hotkey = "custom:49:shift+command"
+    app._current_hotkey_modifiers = lambda: frozenset({"command", "shift"})
+
+    assert app._hotkey_target() is None
+    assert app._hotkey_matches_press(keyboard.KeyCode.from_vk(49))
+    assert not app._hotkey_matches_press(keyboard.KeyCode.from_vk(48))
+    app._current_hotkey_modifiers = lambda: frozenset({"command"})
+    assert not app._hotkey_matches_press(keyboard.KeyCode.from_vk(49))
+
+
+def test_pynput_special_keycodes_match_recorded_macos_keycodes():
+    app = _make_app()
+
+    assert app._keycode_for_key(keyboard.Key.space) == 49
+    assert app._keycode_for_key(keyboard.Key.enter) == 36
+    assert app._keycode_for_key(keyboard.KeyCode.from_vk(49)) == 49
+    app.settings.hotkey = "custom:49:shift"
+    app._current_hotkey_modifiers = lambda: frozenset({"shift"})
+    assert app._hotkey_matches_press(keyboard.Key.space)
+
+
+def test_custom_chord_release_is_bound_to_base_key():
+    app = _make_app()
+    app.settings.hotkey = "custom:49:shift+command"
+
+    assert app._hotkey_matches_release(keyboard.KeyCode.from_vk(49))
+    assert not app._hotkey_matches_release(keyboard.KeyCode.from_vk(48))
+
+
+def test_custom_chord_physical_watchdog_checks_key_and_modifiers(monkeypatch):
+    class _FakeQuartz:
+        kCGEventSourceStateHIDSystemState = 1
+        kCGEventFlagMaskCommand = 1 << 20
+        kCGEventFlagMaskShift = 1 << 17
+        flags = kCGEventFlagMaskCommand | kCGEventFlagMaskShift
+        key_down = True
+
+        @classmethod
+        def CGEventSourceFlagsState(cls, _state):
+            return cls.flags
+
+        @classmethod
+        def CGEventSourceKeyState(cls, _state, _keycode):
+            return cls.key_down
+
+    app = _make_app()
+    app.settings.hotkey = "custom:49:shift+command"
+    monkeypatch.setattr(controller_module, "Quartz", _FakeQuartz)
+
+    assert app._hotkey_is_down() is True
+    _FakeQuartz.flags = _FakeQuartz.kCGEventFlagMaskCommand
+    assert app._hotkey_is_down() is False
+    _FakeQuartz.flags |= _FakeQuartz.kCGEventFlagMaskShift
+    _FakeQuartz.key_down = False
+    assert app._hotkey_is_down() is False
+
+
+def test_custom_chord_queues_press_and_release(monkeypatch):
+    import queue
+
+    class _FakeQuartz:
+        kCGEventSourceStateHIDSystemState = 1
+        kCGEventFlagMaskCommand = 1 << 20
+        kCGEventFlagMaskShift = 1 << 17
+
+        @staticmethod
+        def CGEventSourceFlagsState(_state):
+            return _FakeQuartz.kCGEventFlagMaskCommand | _FakeQuartz.kCGEventFlagMaskShift
+
+    app = _make_app()
+    app.settings.hotkey = "custom:49:shift+command"
+    app._paused = False
+    app.pipeline = object()
+    app._dictation_queue = queue.Queue()
+    monkeypatch.setattr(controller_module, "Quartz", _FakeQuartz)
+    monkeypatch.setattr(app, "_schedule_hotkey_release_watchdog", lambda _trace: None)
+
+    key = keyboard.KeyCode.from_vk(49)
+    app._on_press(key)
+    trace = app._active_trace
+    app._on_release(key)
+
+    assert trace is not None
+    assert app._active_trace is None
+    assert app._dictation_queue.get_nowait() == ("press", trace)
+    assert app._dictation_queue.get_nowait() == ("release", trace)
 
 
 def test_hotkey_target_unknown_falls_back():
@@ -83,6 +174,22 @@ def test_processing_does_not_queue_delayed_recording():
     app._state = "processing"
     app._dictation_queue = queue.Queue()
     app._on_press(keyboard.Key.cmd_r)
+    assert app._dictation_queue.empty()
+
+
+def test_hotkey_capture_suppresses_global_dictation_shortcut():
+    import queue
+
+    app = _make_app()
+    app._paused = False
+    app.pipeline = object()
+    app._dictation_queue = queue.Queue()
+    app._hotkey_capture_active = True
+
+    app._on_press(keyboard.Key.cmd_r)
+    app._on_release(keyboard.Key.cmd_r)
+
+    assert app._active_trace is None
     assert app._dictation_queue.empty()
 
 

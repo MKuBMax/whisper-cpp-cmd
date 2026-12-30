@@ -10,6 +10,7 @@ import re
 import tempfile
 from typing import Optional
 from dataclasses import dataclass, asdict
+from core.hotkeys import is_valid_hotkey
 
 from .paths import (
     config_path as default_config_path,
@@ -95,7 +96,7 @@ class Settings:
     block_size: int = 256
     latency: str = 'low'  # 'low' 或数值 (秒)
     max_recording_seconds: float = 300.0  # 单次录音最大时长，超出截断防止内存无限增长
-    hotkey: str = "cmd_r"  # 录音触发键（cmd_r/cmd_l/alt_r/shift_r/ctrl_r/f13/f14）
+    hotkey: str = "cmd_r"  # 录音触发键：兼容预设键或 custom:<mac-keycode>:<modifiers>
 
     # 系统音频参考消除：录音时经 ScreenCaptureKit 抓系统输出做参考，压制扬声器串音
     ref_cancel: bool = False  # 默认关闭；开启后首次使用会弹屏幕录制权限
@@ -189,7 +190,7 @@ class Settings:
         self.history_max_entries = _coerce_int(self.history_max_entries, 100, 1, 100_000)
         self.block_size = _coerce_int(self.block_size, 256, 1, 65_536)
         self.hotkey = self.hotkey.strip() if isinstance(self.hotkey, str) else "cmd_r"
-        if self.hotkey not in {"cmd_r", "cmd_l", "alt_r", "shift_r", "ctrl_r", "f13", "f14"}:
+        if not is_valid_hotkey(self.hotkey):
             self.hotkey = "cmd_r"
 
         self.paste_delay = _coerce_float(self.paste_delay, 0.03, 0.0, 5.0)

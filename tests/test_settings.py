@@ -31,6 +31,23 @@ def test_round_trip(tmp_path):
     assert loaded.audio_device_name == "外接麦克风"
 
 
+def test_custom_hotkey_round_trip(tmp_path):
+    path = str(tmp_path / "hotkey.json")
+    settings = Settings()
+    settings.hotkey = "custom:49:shift+command"
+    settings.save(path)
+
+    assert Settings.load(path).hotkey == "custom:49:shift+command"
+
+
+def test_invalid_custom_hotkey_falls_back_to_right_command():
+    settings = Settings()
+    settings.hotkey = "custom:49:command+command"
+    settings.__post_init__()
+
+    assert settings.hotkey == "cmd_r"
+
+
 def test_legacy_whisper_cpp_model_selection_moves_to_mlx_recommendation(tmp_path):
     models_dir = tmp_path / "models"
     models_dir.mkdir()
