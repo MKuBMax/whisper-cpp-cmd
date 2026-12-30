@@ -14,6 +14,7 @@
 - 音频采集的子进程隔离、自愈、generation 防护、stdin 锁和 respawn 调用边界属于稳定架构；修改前先读音频专题，不能随意改回进程内重置。
 - 系统音频参考消除的关键方案已真机验收：常驻 sysref + AudioBufferList 第一声道 + STFT 维纳 + 频点相干压残差。改前先读扬声器串扰专题；不能改回按键冷启动、能量门控、单增益时域相减、整帧 NLP 或能量双讲检测，也不能先峰值归一化再消除。
 - 录音浮窗的系统材质已经在真实 app 进程中验证不可用；当前方案是纯 alpha 半透明皮肤，若再改外观必须在真实 app 中验收。
+- 主窗口界面沿用 [快捷键与主窗口界面](docs/project-memory/hotkeys-and-interface.md) 的布局约定：模块顶部的布局/配色令牌、`_CardStack` 自上而下取矩形、chrome 状态在切换时重画、图标加文字用 `_text_with_symbol` 手工排版。新增界面无理由不要退回系统默认控件或手写绝对坐标，改完先跑 `tests/test_dashboard_layout.py`。
 
 ## 开发与部署工作流
 

@@ -20,6 +20,7 @@
 开发/发布模式边界以 [开发与部署流程](project-dev-workflow.md) 为准：默认在项目根目录运行 `bash run_dev_app.sh`，构建并启动 `build/dev/CmdTalkDev.app`，不会安装到“应用程序”；`run_dev.sh` 已下线。只有用户明确授权发布时才运行 `ship_app.sh`，替换 `/Applications/CmdTalk.app`。
 
 - [系统权限与授权流程](permissions.md)：当前 App 身份、逐项授权、可选权限、DEV 启动器复用与签名限制。
+- [快捷键与主窗口界面](hotkeys-and-interface.md)：自定义按键录制、全局按下/松开匹配，以及 AppKit Liquid Glass 导航分层。
 
 ## 已验证的工程决策
 
