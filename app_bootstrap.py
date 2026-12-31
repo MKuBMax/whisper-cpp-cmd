@@ -16,6 +16,13 @@ import traceback
 import faulthandler
 from datetime import datetime
 
+from config.runtime_locale import force_utf8_locale
+
+# LaunchServices 启动的 GUI 没有 TTY 也没有可靠 LANG，内置解释器会把首选编码当成
+# ASCII，导致 mlx_audio 里不带 encoding 的 read_text 直接报错、模型加载失败。
+# 必须在导入其他模块之前执行；worker 子进程也从这里进入，同样得到修正。
+force_utf8_locale()
+
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 

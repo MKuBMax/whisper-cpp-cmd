@@ -10,6 +10,12 @@ import signal
 import sys
 from logging.handlers import RotatingFileHandler
 
+from config.runtime_locale import force_utf8_locale
+
+# DEV alias 和裸源码两条入口不经过 app_bootstrap，这里再兜一次；
+# 必须早于 app.controller 的导入。
+force_utf8_locale()
+
 from app.controller import VoiceInputApp
 from config.paths import ensure_runtime_dirs, logs_dir
 
