@@ -5,11 +5,15 @@ import objc
 from Foundation import NSObject, NSTimer, NSBundle
 from core.model_download import RECOMMENDED_MODEL
 from core.hotkeys import format_hotkey
+from ui import motion
+from ui import theme
+from ui.chrome import CardStack, ChromeKit
 from ui.hotkey_capture import HotkeyCaptureField
 
 # ---------------------------------------------------------------- layout tokens
 # One set of numbers for the whole window: sidebar, header, cards and rows all read
 # from here so pages stay on the same grid instead of hand-placed magic offsets.
+# 颜色、材质、字距和交互态令牌在 ui.theme，与其他窗口共用同一套。
 WINDOW_WIDTH = 880
 WINDOW_HEIGHT = 620
 SIDEBAR_WIDTH = 204
@@ -20,39 +24,30 @@ HEADER_RULE = WINDOW_HEIGHT - 96
 PAGE_TOP = WINDOW_HEIGHT - 112
 PAGE_HEIGHT = PAGE_TOP - CONTENT_BOTTOM
 
-CARD_RADIUS = 14
 CARD_GAP = 14
-CARD_FILL = (1.0, 1.0, 1.0, 0.05)
-CARD_BORDER = (1.0, 1.0, 1.0, 0.11)
-HAIRLINE = (1.0, 1.0, 1.0, 0.08)
+NAV_INDICATOR = (20, 3, 14)  # 侧栏选中竖条的 x、宽、高；y 由选中行决定
 
 NAV_ROW_HEIGHT = 38
 NAV_ROW_GAP = 6
 
-ACCENT = (0.22, 0.80, 0.84)
-ACCENT_TEXT = (0.45, 0.90, 0.92)
-WARN = (0.98, 0.76, 0.30)
-BARE = (0.0, 0.0, 0.0, 0.0)
-ROW_HOVER_FILL = (1.0, 1.0, 1.0, 0.07)
-ROW_HOVER_BORDER = (1.0, 1.0, 1.0, 0.10)
-ROW_SELECTED_FILL = (0.10, 0.42, 0.46, 0.34)
-ROW_SELECTED_BORDER = (0.22, 0.80, 0.84, 0.50)
-CHIP_PRIMARY_FILL = (0.10, 0.42, 0.46, 0.36)
-CHIP_PRIMARY_BORDER = (0.22, 0.80, 0.84, 0.55)
-CHIP_QUIET_FILL = (1.0, 1.0, 1.0, 0.07)
-CHIP_QUIET_BORDER = (1.0, 1.0, 1.0, 0.14)
-CHIP_HOVER_FILL = (1.0, 1.0, 1.0, 0.15)
-CHIP_HOVER_BORDER = (1.0, 1.0, 1.0, 0.22)
-TILE_FILL = (1.0, 1.0, 1.0, 0.07)
-TILE_BORDER = (1.0, 1.0, 1.0, 0.14)
-STATUS_TINTS = {
-    "granted": (0.32, 0.85, 0.48),
-    "needed": WARN,
-    "waiting": WARN,
-    "denied": (0.96, 0.48, 0.42),
-    "restricted": (0.96, 0.48, 0.42),
-    "unknown": (0.62, 0.66, 0.72),
-}
+ACCENT = theme.ACCENT
+WARN = theme.WARN
+BARE = theme.BARE
+HAIRLINE = theme.HAIRLINE
+TILE_FILL = theme.TILE_FILL
+TILE_BORDER = theme.TILE_BORDER
+ROW_HOVER_FILL = theme.ROW_HOVER_FILL
+ROW_HOVER_BORDER = theme.ROW_HOVER_BORDER
+ROW_SELECTED_FILL = theme.ROW_SELECTED_FILL
+ROW_SELECTED_BORDER = theme.ROW_SELECTED_BORDER
+ROW_PRESSED_FILL = theme.ROW_PRESSED_FILL
+ROW_PRESSED_BORDER = theme.ROW_PRESSED_BORDER
+CHIP_QUIET_FILL = theme.CHIP_QUIET_FILL
+CHIP_QUIET_BORDER = theme.CHIP_QUIET_BORDER
+CHIP_HOVER_FILL = theme.CHIP_HOVER_FILL
+CHIP_HOVER_BORDER = theme.CHIP_HOVER_BORDER
+TRACKING_DISPLAY = theme.TRACKING_DISPLAY
+TRACKING_TITLE = theme.TRACKING_TITLE
 PAGE_SYMBOLS = ("waveform", "lock.shield", "slider.horizontal.3", "clock.arrow.circlepath")
 PAGE_SUBTITLES = (
     "按住快捷键说话，松开后自动写入光标处。",
@@ -63,34 +58,26 @@ PAGE_SUBTITLES = (
 
 
 def _tint(rgb):
-    """Accept both (r, g, b) and (r, g, b, a) tokens so one accent works everywhere."""
-    alpha = rgb[3] if len(rgb) > 3 else 1.0
-    return AppKit.NSColor.colorWithCalibratedRed_green_blue_alpha_(rgb[0], rgb[1], rgb[2], alpha)
+    return theme.tint(rgb)
 
 
 def _status_tint(status):
-    return STATUS_TINTS.get(status, STATUS_TINTS["unknown"])
+    return theme.status_tint(status)
 
 
-class _CardStack:
+class _CardStack(CardStack):
     """Hands out card rectangles top-down so a page keeps one rhythm."""
 
     def __init__(self, width, gap=CARD_GAP):
-        self.width = width
-        self.gap = gap
-        self.cursor = PAGE_HEIGHT
-
-    def card(self, height):
-        y = self.cursor - height
-        self.cursor = y - self.gap
-        return (0, y, self.width, height)
+        super().__init__(width, PAGE_HEIGHT, gap)
 
 
-class DashboardWindowController(NSObject):
+class DashboardWindowController(NSObject, ChromeKit):
     def initWithApp_(self, app):
         self = objc.super(DashboardWindowController, self).init()
         if self is None:
             return None
+        ChromeKit.__init__(self)
         self.app = app
         self.window = None
         self._permission_status_labels = {}
@@ -105,9 +92,7 @@ class DashboardWindowController(NSObject):
         self._nav_rows = []
         self._permission_dots = {}
         self._selected_page = 0
-        self._chrome_styles = {}
-        self._chrome_modes = {}
-        self._chip_parts = {}
+        self._nav_indicator = None
         self._hotkey_capture_field = None
         self._hotkey_recording = False
         self._permission_timer = None
@@ -125,6 +110,7 @@ class DashboardWindowController(NSObject):
                 raise
         self.app.refresh_accessibility_permission_status()
         self.refresh()
+        self._install_mouse_feedback()
         if self._permission_timer is None:
             self._permission_timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
                 2.0, self, "pollPermissions:", None, True)
@@ -135,213 +121,15 @@ class DashboardWindowController(NSObject):
             self.window.isVisible(), self.window.frame()
         )
 
-    @objc.python_method
-    def _label(self, title, x, y, w, h=18, size=13, secondary=False, parent=None,
-               weight=None, align=None):
-        label = AppKit.NSTextField.labelWithString_(title)
-        label.setFrame_(AppKit.NSMakeRect(x, y, w, h))
-        label.setFont_(AppKit.NSFont.systemFontOfSize_weight_(size, weight) if weight
-                       else AppKit.NSFont.systemFontOfSize_(size))
-        label.setTextColor_(
-            AppKit.NSColor.secondaryLabelColor() if secondary else AppKit.NSColor.labelColor())
-        if align is not None:
-            label.setAlignment_(align)
-        (parent or self.window.contentView()).addSubview_(label)
-        return label
-
-    @objc.python_method
-    def _multiline(self, text, x, y, w, h, size=13, lines=2, parent=None, secondary=False):
-        label = self._label(text, x, y, w, h, size, secondary, parent)
-        label.setUsesSingleLineMode_(False)
-        label.setLineBreakMode_(AppKit.NSLineBreakByWordWrapping)
-        label.setMaximumNumberOfLines_(lines)
-        return label
-
-    # -- chrome ------------------------------------------------------------
-    @objc.python_method
-    def _paint_chrome_layer(self, view, fill, border, radius, border_width):
-        layer = view.layer()
-        layer.setCornerRadius_(radius)
-        layer.setMasksToBounds_(True)
-        layer.setBackgroundColor_(_tint(fill).CGColor())
-        layer.setBorderWidth_(border_width if border[3] > 0 else 0.0)
-        layer.setBorderColor_(_tint(border).CGColor())
-
-    @objc.python_method
-    def _chrome(self, parent, x, y, width, height, radius, fill, border, border_width=0.8):
-        view = AppKit.NSView.alloc().initWithFrame_(AppKit.NSMakeRect(x, y, width, height))
-        view.setWantsLayer_(True)
-        self._paint_chrome_layer(view, fill, border, radius, border_width)
-        parent.addSubview_(view)
-        return view
-
-    @objc.python_method
-    def _register_chrome(self, trigger, view, states, mode="normal"):
-        """Bind one hoverable trigger to its background so states stay in sync."""
-        self._chrome_styles[trigger] = (view, states)
-        self._chrome_modes[trigger] = mode
-        area = AppKit.NSTrackingArea.alloc().initWithRect_options_owner_userInfo_(
-            trigger.bounds(),
-            AppKit.NSTrackingMouseEnteredAndExited | AppKit.NSTrackingActiveInActiveApp,
-            self, None)
-        trigger.addTrackingArea_(area)
-
-    @objc.python_method
-    def _set_chrome_mode(self, trigger, mode):
-        self._chrome_modes[trigger] = mode
-        self._repaint_chrome(trigger)
-
-    @objc.python_method
-    def _set_chrome_normal(self, trigger, fill, border, radius, border_width):
-        entry = self._chrome_styles.get(trigger)
-        if entry is None:
-            return
-        _, states = entry
-        states["normal"] = (fill, border, radius, border_width)
-
-    @objc.python_method
-    def _repaint_chrome(self, trigger, hovered=False):
-        entry = self._chrome_styles.get(trigger)
-        if entry is None:
-            return
-        view, states = entry
-        mode = self._chrome_modes.get(trigger, "normal")
-        if hovered and mode != "selected":
-            mode = "hover"
-        fill, border, radius, border_width = states.get(mode) or states["normal"]
-        self._paint_chrome_layer(view, fill, border, radius, border_width)
-
+    # -- ObjC 回调转发 ---------------------------------------------------
+    # 控件语言（_label/_card/_chip/按下反馈等）在 ui.chrome.ChromeKit 里，主窗口和
+    # 统计面板共用。跟踪区回调是 ObjC 直接调用的 selector，PyObjC 只为 ObjC 子类
+    # 自己定义的方法生成 selector，所以这两个转发必须留在控制器上。
     def mouseEntered_(self, sender):
-        if sender in self._chrome_styles:
-            self._repaint_chrome(sender, True)
+        self._chrome_entered(sender)
 
     def mouseExited_(self, sender):
-        if sender in self._chrome_styles:
-            self._repaint_chrome(sender, False)
-
-    @objc.python_method
-    def _card(self, parent, rect, title=None, subtitle=None):
-        x, y, width, height = rect
-        panel = AppKit.NSVisualEffectView.alloc().initWithFrame_(
-            AppKit.NSMakeRect(x, y, width, height))
-        panel.setMaterial_(AppKit.NSVisualEffectMaterialPopover)
-        panel.setBlendingMode_(AppKit.NSVisualEffectBlendingModeWithinWindow)
-        panel.setState_(AppKit.NSVisualEffectStateFollowsWindowActiveState)
-        panel.setWantsLayer_(True)
-        panel.layer().setCornerRadius_(CARD_RADIUS)
-        panel.layer().setMasksToBounds_(True)
-        panel.layer().setBackgroundColor_(_tint(CARD_FILL).CGColor())
-        panel.layer().setBorderWidth_(0.8)
-        panel.layer().setBorderColor_(_tint(CARD_BORDER).CGColor())
-        parent.addSubview_(panel)
-        if title:
-            self._label(title, x + 18, y + height - 30, width - 36, 20, 14,
-                        weight=AppKit.NSFontWeightSemibold, parent=parent)
-        if subtitle:
-            self._label(subtitle, x + 18, y + height - 50, width - 36, 16, 11, True, parent=parent)
-        return panel
-
-    @objc.python_method
-    def _text_with_symbol(self, parent, x, y, width, height, title, symbol=None,
-                          size=12, weight=None, tint=None,
-                          align=AppKit.NSCenterTextAlignment, glyph=14, gap=7):
-        """Lay out one symbol + text group by hand and return (label, icon).
-
-        ``NSButton`` pins the image to the leading edge and centres the title on its
-        own, which leaves a wide gap between the two. Measuring the text here keeps the
-        pair attached no matter how long the label is.
-        """
-        label = self._label(title, x, y, width, 16, size, False, parent,
-                            weight=weight, align=align)
-        if tint is not None:
-            label.setTextColor_(_tint(tint))
-        label.sizeToFit()
-        _, measured = label.frame()
-        text_width, text_height = measured.width, measured.height
-        text_y = y + (height - text_height) / 2
-        icon = None
-        start = x
-        if symbol:
-            group = glyph + gap + text_width
-            start = x + (width - group) / 2 if align == AppKit.NSCenterTextAlignment else x
-            icon = AppKit.NSImageView.alloc().initWithFrame_(
-                AppKit.NSMakeRect(start, y + (height - glyph) / 2, glyph, glyph))
-            icon.setImage_(AppKit.NSImage.imageWithSystemSymbolName_accessibilityDescription_(
-                symbol, title))
-            icon.setContentTintColor_(
-                _tint(tint) if tint is not None else AppKit.NSColor.labelColor())
-            parent.addSubview_(icon)
-            label.setAlignment_(AppKit.NSLeftTextAlignment)
-            start += glyph + gap
-        label.setFrame_(AppKit.NSMakeRect(start, text_y, text_width, text_height))
-        return label, icon
-
-    @objc.python_method
-    def _chip(self, parent, title, action, x, y, width, height=32, symbol=None, style="quiet"):
-        fill, border = (
-            (CHIP_PRIMARY_FILL, CHIP_PRIMARY_BORDER) if style == "primary"
-            else (CHIP_QUIET_FILL, CHIP_QUIET_BORDER)
-        )
-        radius = 9
-        chrome = self._chrome(parent, x, y, width, height, radius, fill, border)
-        button = AppKit.NSButton.buttonWithTitle_target_action_("", self, action)
-        parts = {"title": title, "symbol": symbol, "style": style,
-                 "rect": (x, y, width, height), "text": None, "icon": None}
-        self._chip_parts[button] = parts
-        # Parts first, button last: the transparent button has to stay on top so the
-        # label and glyph never swallow the click.
-        self._paint_chip_parts(parts, parent)
-        button.setFrame_(AppKit.NSMakeRect(x, y, width, height))
-        button.setBordered_(False)
-        button.setAccessibilityLabel_(title)
-        parent.addSubview_(button)
-        self._register_chrome(button, chrome, {
-            "normal": (fill, border, radius, 0.8),
-            "hover": (CHIP_HOVER_FILL, CHIP_HOVER_BORDER, radius, 0.8),
-        })
-        return button
-
-    @objc.python_method
-    def _paint_chip_parts(self, parts, parent):
-        if parts["text"] is not None:
-            parts["text"].removeFromSuperview()
-            parts["text"] = None
-        if parts["icon"] is not None:
-            parts["icon"].removeFromSuperview()
-            parts["icon"] = None
-        x, y, width, height = parts["rect"]
-        parts["text"], parts["icon"] = self._text_with_symbol(
-            parent, x, y, width, height, parts["title"], parts["symbol"], 12,
-            AppKit.NSFontWeightMedium,
-            ACCENT_TEXT if parts["style"] == "primary" else None)
-
-    @objc.python_method
-    def _set_chip_title(self, button, title, symbol=None):
-        """Relabel a chip in place; the visible text lives beside the button."""
-        parts = self._chip_parts.get(button)
-        if parts is None:
-            return
-        parts["title"] = title
-        if symbol is not None:
-            parts["symbol"] = symbol
-        button.setAccessibilityLabel_(title)
-        self._paint_chip_parts(parts, button.superview())
-
-    @objc.python_method
-    def _row(self, parent, x, y, width, height, title, detail, chips=()):
-        """One card row: title over description on the left, actions on the right."""
-        used = sum(chip[2] + 8 for chip in chips)
-        text_width = max(180.0, width - 20 - used)
-        detail_y = y + (height - 38) / 2
-        self._label(title, x, detail_y + 20, text_width, 18, 13,
-                    weight=AppKit.NSFontWeightMedium, parent=parent)
-        self._label(detail, x, detail_y, text_width, 16, 11, True, parent=parent)
-        cursor = x + width - used
-        for label, action, chip_width, symbol, style in chips:
-            cursor += 8
-            self._chip(parent, label, action, cursor, y + (height - 32) / 2, chip_width, 32,
-                       symbol, style)
-            cursor += chip_width
+        self._chrome_exited(sender)
 
     @objc.python_method
     def _build_window(self):
@@ -349,14 +137,7 @@ class DashboardWindowController(NSObject):
             AppKit.NSMakeRect(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT),
             AppKit.NSWindowStyleMaskTitled | AppKit.NSWindowStyleMaskClosable,
             AppKit.NSBackingStoreBuffered, False)
-        self.window.setTitle_(self.app._permissions().identity["name"])
-        self.window.setAppearance_(
-            AppKit.NSAppearance.appearanceNamed_(AppKit.NSAppearanceNameDarkAqua)
-        )
-        self.window.setBackgroundColor_(
-            AppKit.NSColor.colorWithCalibratedRed_green_blue_alpha_(0.075, 0.085, 0.105, 1.0)
-        )
-        self.window.setReleasedWhenClosed_(False)
+        theme.style_window(self.window, self.app._permissions().identity["name"])
         self.window.setDelegate_(self)
         self.window.center()
 
@@ -365,16 +146,18 @@ class DashboardWindowController(NSObject):
         self._build_sidebar(content)
         self._page_title = self._label(
             self._page_titles[0], CONTENT_X, WINDOW_HEIGHT - 58, 460, 30, 21,
-            weight=AppKit.NSFontWeightSemibold, parent=content)
+            weight=AppKit.NSFontWeightSemibold, parent=content, tracking=TRACKING_DISPLAY)
         self._page_subtitle = self._label(
             PAGE_SUBTITLES[0], CONTENT_X, WINDOW_HEIGHT - 82, 580, 18, 12, True, parent=content)
         self._add_separator(content, HEADER_RULE, x=CONTENT_X, width=CONTENT_WIDTH)
 
-        self._page_views = [
-            AppKit.NSView.alloc().initWithFrame_(
+        self._page_views = []
+        for _ in range(4):
+            page = AppKit.NSView.alloc().initWithFrame_(
                 AppKit.NSMakeRect(CONTENT_X, CONTENT_BOTTOM, CONTENT_WIDTH, PAGE_HEIGHT))
-            for _ in range(4)
-        ]
+            # 层 backing 是切页淡入和浮入的前提。
+            page.setWantsLayer_(True)
+            self._page_views.append(page)
         for index, page in enumerate(self._page_views):
             page.setHidden_(index != 0)
             content.addSubview_(page)
@@ -384,6 +167,7 @@ class DashboardWindowController(NSObject):
         self._build_preferences_page(self._page_views[2])
         self._build_tools_page(self._page_views[3])
         self._select_page(0, refresh=False)
+        self._install_mouse_feedback()
 
     @objc.python_method
     def _build_sidebar(self, content):
@@ -401,13 +185,20 @@ class DashboardWindowController(NSObject):
         icon.setImageScaling_(AppKit.NSImageScaleProportionallyUpOrDown)
         sidebar.addSubview_(icon)
         self._label("CmdTalk", 66, WINDOW_HEIGHT - 50, 122, 22, 16,
-                    weight=AppKit.NSFontWeightSemibold, parent=sidebar)
+                    weight=AppKit.NSFontWeightSemibold, parent=sidebar,
+                    tracking=TRACKING_TITLE)
         self._label("本地语音输入", 67, WINDOW_HEIGHT - 70, 122, 16, 11, True, parent=sidebar)
 
         top = WINDOW_HEIGHT - 118
         for index, (title, symbol) in enumerate(zip(self._page_titles, PAGE_SYMBOLS)):
             y = top - (index + 1) * NAV_ROW_HEIGHT - index * NAV_ROW_GAP
             self._build_nav_row(sidebar, index, title, symbol, y)
+        # 选中竖条只有一条，在行间弹动；每行一条然后 setHidden 只会闪一下。
+        # 它必须在行背景之后加入，否则选中态的填充会盖住它；起点直接用第一行的
+        # 槽位，否则首次显示会多一段 12pt 的滑动。
+        self._nav_indicator = self._chrome(
+            sidebar, NAV_INDICATOR[0], self._nav_rows[0]["bar_y"], NAV_INDICATOR[1],
+            NAV_INDICATOR[2], 1.5, ACCENT, BARE, 0.0)
 
         self._build_sidebar_hotkey(sidebar)
         self._add_separator(sidebar, 84, x=14, width=SIDEBAR_WIDTH - 28)
@@ -421,8 +212,6 @@ class DashboardWindowController(NSObject):
         height = height or NAV_ROW_HEIGHT
         width = SIDEBAR_WIDTH - 24
         chrome = self._chrome(parent, 12, y, width, height, 10, BARE, BARE, 0.0)
-        bar = self._chrome(parent, 20, y + (height - 14) / 2, 3, 14, 1.5, ACCENT, BARE, 0.0)
-        bar.setHidden_(True)
         glyph = AppKit.NSImageView.alloc().initWithFrame_(
             AppKit.NSMakeRect(36, y + (height - 16) / 2, 16, 16))
         glyph.setImage_(AppKit.NSImage.imageWithSystemSymbolName_accessibilityDescription_(
@@ -443,10 +232,12 @@ class DashboardWindowController(NSObject):
         self._register_chrome(button, chrome, {
             "normal": (BARE, BARE, 10, 0.0),
             "hover": (ROW_HOVER_FILL, ROW_HOVER_BORDER, 10, 0.8),
+            "pressed": (ROW_PRESSED_FILL, ROW_PRESSED_BORDER, 10, 0.8),
             "selected": (ROW_SELECTED_FILL, ROW_SELECTED_BORDER, 10, 0.9),
         })
         row = {"index": index, "button": button, "chrome": chrome,
-               "bar": bar, "glyph": glyph, "label": label}
+               "bar_y": y + (height - NAV_INDICATOR[2]) / 2,
+               "glyph": glyph, "label": label}
         if index is None:
             self._sidebar_quit = row
         else:
@@ -569,6 +360,8 @@ class DashboardWindowController(NSObject):
             return
         if self._choice_popover is not None and self._choice_popover.isShown():
             self._choice_popover.close()
+        # 上一个浮层的控件已经随它的窗口消失，先清掉再重建。
+        self._drop_transient_chrome()
 
         selected_index = next(
             (index for index, option in enumerate(options) if option.get("selected")),
@@ -613,48 +406,25 @@ class DashboardWindowController(NSObject):
         root.setWantsLayer_(True)
         root.layer().setCornerRadius_(14)
         root.layer().setMasksToBounds_(True)
-        root.layer().setBackgroundColor_(
-            AppKit.NSColor.colorWithCalibratedRed_green_blue_alpha_(0.16, 0.19, 0.24, 0.9).CGColor()
-        )
+        root.layer().setBackgroundColor_(theme.cg(theme.POPOVER_FILL))
         root.layer().setBorderWidth_(0.8)
-        root.layer().setBorderColor_(
-            AppKit.NSColor.colorWithCalibratedRed_green_blue_alpha_(
-                0.42, 0.62, 0.67, 0.38
-            ).CGColor()
-        )
+        root.layer().setBorderColor_(theme.cg(theme.POPOVER_BORDER))
 
         labels = {
-            "model": ("语音模型", "LOCAL ENGINE", "cpu"),
-            "microphone": ("麦克风", "INPUT SOURCE", "mic.fill"),
-            "language": ("识别语言", "TRANSCRIPTION", "globe"),
-            "script": ("中文输出", "TEXT FORMAT", "character.textbox"),
+            "model": ("语音模型", "cpu"),
+            "microphone": ("麦克风", "mic.fill"),
+            "language": ("识别语言", "globe"),
+            "script": ("中文输出", "character.textbox"),
         }
-        title, category, symbol = labels.get(key, ("选择", "CMDTALK", "slider.horizontal.3"))
-        accent = AppKit.NSColor.colorWithCalibratedRed_green_blue_alpha_(
-            0.20, 0.78, 0.82, 1.0
-        )
-        secondary_accent = AppKit.NSColor.colorWithCalibratedRed_green_blue_alpha_(
-            0.25, 0.79, 0.82, 0.72
-        )
+        title, symbol = labels.get(key, ("选择", "slider.horizontal.3"))
+        accent = theme.tint(theme.ACCENT)
+        secondary_accent = theme.tint(theme.ACCENT_DIM)
 
-        # The left rail is a live summary of the value currently driving the pipeline.
-        active_panel = AppKit.NSView.alloc().initWithFrame_(
-            AppKit.NSMakeRect(14, 14, 146, height - 28)
-        )
-        active_panel.setWantsLayer_(True)
-        active_panel.layer().setCornerRadius_(12)
-        active_panel.layer().setBackgroundColor_(
-            AppKit.NSColor.colorWithCalibratedRed_green_blue_alpha_(
-                0.045, 0.31, 0.34, 0.42
-            ).CGColor()
-        )
-        active_panel.layer().setBorderWidth_(0.9)
-        active_panel.layer().setBorderColor_(
-            AppKit.NSColor.colorWithCalibratedRed_green_blue_alpha_(
-                0.18, 0.75, 0.79, 0.48
-            ).CGColor()
-        )
-        root.addSubview_(active_panel)
+        # 左栏是“现在生效的值”，右侧是“可以换成什么”；同一件事不说两遍，
+        # 也不放与实际项无关的装饰（波形图对“识别语言”没有意义）。
+        active_panel = self._chrome(
+            root, 14, 14, 146, height - 28, theme.TILE_RADIUS,
+            theme.OPTION_SELECTED_FILL, theme.OPTION_SELECTED_BORDER, 0.9)
 
         active_icon = AppKit.NSImageView.alloc().initWithFrame_(
             AppKit.NSMakeRect(18, height - 66, 24, 24)
@@ -664,16 +434,9 @@ class DashboardWindowController(NSObject):
         ))
         active_icon.setContentTintColor_(accent)
         active_panel.addSubview_(active_icon)
-        active_kicker = self._label(
-            "CURRENT", 18, height - 94, 108, 14, 9, True, active_panel
-        )
-        active_kicker.setTextColor_(secondary_accent)
-        active_kicker.setFont_(AppKit.NSFont.systemFontOfSize_weight_(
-            9, AppKit.NSFontWeightSemibold
-        ))
         active_name = self._label(
             current_option.get("title", "未选择") if current_option else "未选择",
-            18, height - 150, 112, 46, 14, False, active_panel
+            18, height - 140, 112, 58, 14, False, active_panel
         )
         active_name.setFont_(AppKit.NSFont.systemFontOfSize_weight_(
             14, AppKit.NSFontWeightSemibold
@@ -681,17 +444,9 @@ class DashboardWindowController(NSObject):
         active_name.setUsesSingleLineMode_(False)
         active_name.setLineBreakMode_(AppKit.NSLineBreakByWordWrapping)
         active_state = self._label(
-            "当前正在使用", 18, 20, 112, 18, 10, True, active_panel
+            "正在使用", 18, 20, 112, 18, 10, True, active_panel
         )
         active_state.setTextColor_(AppKit.NSColor.secondaryLabelColor())
-        waveform = AppKit.NSImageView.alloc().initWithFrame_(
-            AppKit.NSMakeRect(18, 46, 112, 20)
-        )
-        waveform.setImage_(AppKit.NSImage.imageWithSystemSymbolName_accessibilityDescription_(
-            "waveform.path", "CmdTalk 音频信号"
-        ))
-        waveform.setContentTintColor_(secondary_accent)
-        active_panel.addSubview_(waveform)
 
         heading = self._label(title, 180, height - 32, 300, 20, 15, False, root)
         heading.setFont_(AppKit.NSFont.systemFontOfSize_weight_(
@@ -703,11 +458,8 @@ class DashboardWindowController(NSObject):
         )
         count_label.setTextColor_(secondary_accent)
 
-        separator = AppKit.NSBox.alloc().initWithFrame_(
-            AppKit.NSMakeRect(168, 14, 1, height - 28)
-        )
-        separator.setBoxType_(AppKit.NSBoxSeparator)
-        root.addSubview_(separator)
+        # 自绘 hairline 而不是 NSBox 分隔符：后者在玻璃面上几乎看不见。
+        self._chrome(root, 168, 14, 1, height - 28, 0.5, HAIRLINE, BARE, 0.0)
 
         self._active_choice_key = key
         self._active_choice_options = options
@@ -719,28 +471,18 @@ class DashboardWindowController(NSObject):
             x = 180 + column * (item_width + 10)
             y = height - 80 - (row + 1) * item_height - row * 8
             selected = bool(option.get("selected"))
-            tile = AppKit.NSView.alloc().initWithFrame_(
-                AppKit.NSMakeRect(x, y, item_width, item_height)
-            )
-            tile.setWantsLayer_(True)
-            tile.layer().setCornerRadius_(10)
+            # 选项卡自己不再叠一层半透明：浮层已经是玻璃面，再铺一层浅色半透明
+            # 会让文字在变化背景上失去可读性。这里用实色底板。
             if selected:
-                tile.layer().setBackgroundColor_(
-                    AppKit.NSColor.colorWithCalibratedRed_green_blue_alpha_(
-                        0.035, 0.35, 0.38, 0.68
-                    ).CGColor()
-                )
-                tile.layer().setBorderWidth_(1.1)
-                tile.layer().setBorderColor_(accent.CGColor())
+                tile_fill = theme.OPTION_SELECTED_FILL
+                tile_border = theme.OPTION_SELECTED_BORDER
+                tile_border_width = 1.1
             else:
-                tile.layer().setBackgroundColor_(
-                    AppKit.NSColor.colorWithCalibratedWhite_alpha_(0.17, 0.76).CGColor()
-                )
-                tile.layer().setBorderWidth_(0.8)
-                tile.layer().setBorderColor_(
-                    AppKit.NSColor.colorWithCalibratedWhite_alpha_(1.0, 0.10).CGColor()
-                )
-            root.addSubview_(tile)
+                tile_fill = theme.OPTION_FILL
+                tile_border = theme.OPTION_BORDER
+                tile_border_width = 0.8
+            tile = self._chrome(root, x, y, item_width, item_height, 10,
+                                tile_fill, tile_border, tile_border_width)
 
             position_label = self._label(
                 f"{position + 1:02d}", 12, 40, 28, 12, 9, True, tile
@@ -777,6 +519,13 @@ class DashboardWindowController(NSObject):
             button.setAccessibilityValue_("已选中" if selected else "可选")
             button.setEnabled_(option.get("enabled", True))
             tile.addSubview_(button)
+            hover_fill = theme.lighten(tile_fill, 0.07)
+            pressed_fill = theme.lighten(tile_fill, 0.15)
+            self._register_chrome(button, tile, {
+                "normal": (tile_fill, tile_border, 10, tile_border_width),
+                "hover": (hover_fill, tile_border, 10, tile_border_width),
+                "pressed": (pressed_fill, tile_border, 10, tile_border_width),
+            }, transient=True)
 
         for action_index, option in actions:
             action_button = AppKit.NSButton.buttonWithTitle_target_action_(
@@ -893,7 +642,7 @@ class DashboardWindowController(NSObject):
         radius = height / 2
         chrome = self._chrome(page, x, y, width, height, radius, CHIP_QUIET_FILL, CHIP_QUIET_BORDER)
         dot = self._chrome(page, x + 14, y + (height - 8) / 2, 8, 8, 4,
-                           STATUS_TINTS["needed"], BARE, 0.0)
+                           theme.WARN, BARE, 0.0)
         label = self._label("检查中", x + 28, y + (height - 18) / 2, width - 40, 18, 12,
                             weight=AppKit.NSFontWeightMedium, parent=page)
         button = AppKit.NSButton.buttonWithTitle_target_action_("", self, "openPermission:")
@@ -902,10 +651,8 @@ class DashboardWindowController(NSObject):
         button.setIdentifier_(key)
         button.setAccessibilityLabel_(title)
         page.addSubview_(button)
-        self._register_chrome(button, chrome, {
-            "normal": (CHIP_QUIET_FILL, CHIP_QUIET_BORDER, radius, 0.8),
-            "hover": (CHIP_HOVER_FILL, CHIP_HOVER_BORDER, radius, 0.8),
-        })
+        self._register_chrome(button, chrome, self._chip_states(CHIP_QUIET_FILL,
+                                                               CHIP_QUIET_BORDER, radius))
         self._permission_status_labels[key] = label
         self._permission_dots[key] = dot
         self._permission_buttons[key] = button
@@ -1183,16 +930,20 @@ class DashboardWindowController(NSObject):
 
     def _select_page(self, selected, refresh=True):
         selected = max(0, min(int(selected), len(self._page_views) - 1))
+        previous = self._selected_page
         self._selected_page = selected
         for index, page in enumerate(self._page_views):
-            page.setHidden_(index != selected)
+            if index == selected:
+                self._enter_page(page, animate=index != previous)
+            else:
+                page.setHidden_(True)
+                page.setAlphaValue_(1.0)
         for row in self._nav_rows:
             index = row["index"]
             is_selected = index == selected
             row["button"].setState_(
                 AppKit.NSControlStateValueOn if is_selected else AppKit.NSControlStateValueOff
             )
-            row["bar"].setHidden_(not is_selected)
             row["glyph"].setContentTintColor_(
                 _tint(ACCENT) if is_selected else AppKit.NSColor.secondaryLabelColor())
             row["label"].setFont_(AppKit.NSFont.systemFontOfSize_weight_(
@@ -1202,10 +953,41 @@ class DashboardWindowController(NSObject):
             # The row background is repainted from the mode, never baked once at build
             # time: that is why only the first row used to show a selection frame.
             self._set_chrome_mode(row["button"], "selected" if is_selected else "normal")
-        self._page_title.setStringValue_(self._page_titles[selected])
+            if is_selected:
+                self._move_nav_indicator(row)
+        self._set_text(self._page_title, self._page_titles[selected])
         self._page_subtitle.setStringValue_(PAGE_SUBTITLES[selected])
         if refresh:
             self.refresh()
+
+    @objc.python_method
+    def _move_nav_indicator(self, row):
+        """选中竖条弹到选中行；减弱动态效果时直接就位。"""
+        x, width, height = NAV_INDICATOR
+        target = AppKit.NSMakeRect(x, row["bar_y"], width, height)
+        if self._nav_indicator.frame().origin.y == target.origin.y:
+            return
+        if motion.preferences().reduce_motion:
+            self._nav_indicator.setFrame_(target)
+            return
+        motion.slide(self._nav_indicator, target)
+
+    @objc.python_method
+    def _enter_page(self, page, animate=True):
+        """新页从下方浮入并淡入；只改渲染层，布局 frame 不变。"""
+        page.setHidden_(False)
+        if not animate:
+            page.setAlphaValue_(1.0)
+            return
+        # 旧页立即隐藏，所以新页的淡入需要一个明确的起点；模型值先给到位，
+        # 动画没跑起来也不会停在透明页上。
+        page.setAlphaValue_(0.0)
+        if motion.preferences().reduce_motion:
+            # 减弱动态效果：去掉滑动和 spring，只留短的交叉淡入。
+            motion.fade_in(page, motion.FADE_REDUCED)
+            return
+        motion.lift(page, page.frame())
+        motion.fade_in(page)
 
     def selectPage_(self, sender):
         self._select_page(sender.tag())
@@ -1347,6 +1129,7 @@ class DashboardWindowController(NSObject):
     def windowWillClose_(self, notification):
         if self._hotkey_recording:
             self._finish_hotkey_recording()
+        self._remove_mouse_feedback()
         if self._permission_timer is not None:
             self._permission_timer.invalidate()
             self._permission_timer = None
