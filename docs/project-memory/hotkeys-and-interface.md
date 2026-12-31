@@ -31,8 +31,46 @@
 - 权限行右侧是一个状态胶囊（状态点 + 文案 + 可点动作），不再并排放“已允许”文字和按钮两份信息。
 - `tests/test_dashboard_layout.py` 钉住：四页能构建、子视图不越出内容列、切页时选中框跟着移动、悬停回调不报错。改布局后先跑这个测试再启 DEV。
 
+## 手感层（2026-12-31，按 apple-design 重做交互反馈）
+
+参考 [emilkowalski/skills](https://github.com/emilkowalski/skills) 的 `apple-design` skill（WWDC《Designing Fluid Interfaces》《The Details of UI Typography》的 Web 翻译）。它是 Web 向的，本项目只取能落到 AppKit 的原则；CSS/Pointer Events 那部分代码不搬。共用原语和令牌在 `ui/motion.py`，单测见 `tests/test_motion.py`。
+
+- **反馈发生在按下那一刻。** 每种自绘控件都有 `pressed` 态，优先级 pressed > selected > hover > normal。透明无边框 `NSButton` 不会自己画按下状态，所以用 `NSEvent.addLocalMonitorForEventsMatchingMask_handler_` 的本地监听反查指针下的控件，只重画、不拦截事件；按住后拖出控件即取消。浮层自成一个窗口，坐标必须按事件自己的 `event.window()` 换算。
+- **选中竖条只有一条**（`_nav_indicator`），在行间用 spring 滑动，不再每行一条 `setHidden` 切换。它必须在行背景之后加入侧栏，否则选中态填充会盖住它；起点直接用第一行的 `bar_y`，否则首次显示会多一段滑动。
+- **动画从当前呈现值起算**：`ui/motion.py` 读 `layer.presentationLayer()`，模型值（frame/alpha）先落地再挂动画，动画被打断或丢失时控件仍停在正确位置。切页是“下方 8pt 浮入 + 淡入”，只偏移渲染层，布局 frame 不变。
+- **spring 默认临界阻尼不回弹**：apple-design 给的是 damping ratio + response，`CASpringAnimation` 要物理系数，按 `c = 2ζ√(km)`、`ω₀ = 5.5/response` 换算。只有带惯性的手势才用 `MOMENTUM_DAMPING`。
+- **系统辅助设置要降级播放**，且每次都现读不缓存：减弱动态效果去掉滑动和 spring，只留 `FADE_REDUCED` 的短交叉淡入；降低透明度把玻璃面做实（`motion.surface` 抬 alpha）；增强对比度只提亮**已存在**的描边，`BARE` 描边必须保持 0 宽。
+- **字距按字号走**：`TRACKING_DISPLAY`（21pt 页面标题）、`TRACKING_TITLE`（16pt 侧栏标题）收紧，`TRACKING_KICKER`（9-10pt 小标签）放松，正文接近 0。改字距要走 `_set_text`/`_track`：`setStringValue_` 会把属性串换回默认字距。
+- **不叠半透明**：浮层本身是玻璃面，里面的选项卡改成实色底板，不再铺浅色半透明（文字会在变化背景上失去可读性）。浮层竖线也走 `_add_separator` 那种自绘 hairline，不用 `NSBox`。
+- 浮层控件是 transient chrome，每次 `openChoice_` 前从 `_chrome_styles`/`_chrome_modes`/`_chrome_painted` 清掉，否则每次打开都 leaks 一批已销毁窗口的控件。
+
+2026-12-31 已在真实 DEV App 中验收：四个页面能切换、选中竖条落到正确行、本地鼠标监听确实收到 leftMouseDown/Up（AXPress 走的是无障碍动作，不产生鼠标事件，验证按下反馈要用坐标点击）。
+
+## 共用界面语言（2026-12-31 抽出）
+
+三个界面（主窗口、统计面板、录音胶囊）现在共用同一套定义，改配色只改一个地方：
+
+- `ui/theme.py`：配色、材质、字距、窗口外观的**唯一定义处**。窗口的 Dark Aqua 和底色
+  过 `theme.style_window(window, title)`；派生 hover/pressed 用 `theme.lighten`。
+- `ui/motion.py`：手感层（spring、可打断动画、系统辅助设置降级）。
+- `ui/chrome.py`：`ChromeKit` 混入类，提供 `_label`/`_card`/`_chip`/`_row`/`_chrome`、
+  字距标签和按下反馈；`CardStack` 自上而下发放卡片矩形。
+
+用法上的硬约束：**ObjC 会调用的 selector 必须写在控制器自己类体里**。PyObjC 只为
+ObjC 子类直接定义的方法生成 selector，混入类里的 `mouseEntered:` 不会被导出，所以两个
+窗口各自保留两行转发：
+
+```python
+class StatsWindowController(NSObject, ChromeKit):
+    def mouseEntered_(self, sender):
+        self._chrome_entered(sender)
+```
+
+录音胶囊**不用** `ChromeKit`：它没有 `app._logger`，控件也都是自绘图层。
+
 ## 参考
 
 - Apple [Materials HIG](https://developer.apple.com/design/human-interface-guidelines/materials)：Liquid Glass 用于导航和控制层，不铺满内容层。
+- [emilkowalski/skills](https://github.com/emilkowalski/skills) 的 `apple-design` skill：本次手感层和字距规则的来源（Web 向，只取原则）。
 - Apple [NSGlassEffectView](https://developer.apple.com/documentation/appkit/nsglasseffectview)：AppKit 26 起提供的动态玻璃容器。
 - GitHub [ShortcutRecorder](https://github.com/Kentzo/ShortcutRecorder)：参考其把快捷键录制控件、快捷键数据和 key-up/key-down 全局动作分开的方式。本项目保留当前 PyObjC/pynput 架构，不引入其 Objective-C 框架依赖。
