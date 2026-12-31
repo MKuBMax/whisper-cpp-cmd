@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """
-录音浮窗 - 固定瓷白表面的本地听写胶囊
+录音浮窗 - 固定深色表面的本地听写胶囊
 
 - 无边框、非激活（不抢焦点）、高 window level（盖过全屏应用）
 - 外观为 40px 高、最大宽度 440px 的单行胶囊，含取消键/五根波形条/预览文字/计时/圆形确认键。
-- 固定瓷白底、深色文字与图标，不随 macOS 深浅外观改变；用细描边和柔和投影适配深色桌面。
+- 固定深色底与浅色文字图标（取自 `ui.theme` 的 PILL_* 令牌，与主窗口同一套语言），
+  不随 macOS 深浅外观改变；用亮描边和柔和投影适配各种桌面背景。
 - AX 可读插入点时，胶囊显示在光标旁；AX 不公开焦点时，仅在内存中比较前台窗口截图的像素变化来寻找闪烁光标，不做 OCR、不保存截图。
 - 预览文字右对齐并在左侧渐隐，保留最新文字；空预览显示 muted 状态文案。
-- show/hide 带 ease-out 淡入淡出（出场轻微下移 6px）
+- show/hide 带 ease-out 淡入淡出（出场轻微下移 6px）；系统开“减弱动态效果”时直接就位
 - 五根波形条随实时电平平滑变化
 - 60Hz 刷新：从 audio_source 读 RMS 算电平 + 累计录音时长
 
@@ -37,6 +38,8 @@ from Quartz import (
     CAGradientLayer,
 )
 
+from ui import motion, theme
+
 
 logger = logging.getLogger(__name__)
 
@@ -48,17 +51,20 @@ _SCREEN_GUTTER = 16
 _MARGIN_BOTTOM = 12  # 底部停靠边距
 _TICK_INTERVAL = 1.0 / 60.0  # UI 刷新间隔（60fps）
 
-# 轻微投影用于浅色胶囊在不同桌面背景上的边界和紧凑红点可读性。
+# 柔和投影帮助深色胶囊从各种桌面背景上分离。
 _LEGIBILITY_SHADOW_CG = CGColorCreateGenericRGB(0.0, 0.0, 0.0, 1.0)
 _LEGIBILITY_SHADOW_OPACITY = 0.55
 _LEGIBILITY_SHADOW_RADIUS = 2.5
 _LEGIBILITY_SHADOW_OFFSET = (0.0, -1.0)
-_FIXED_INK_PRIMARY = NSColor.colorWithCalibratedRed_green_blue_alpha_(
-    0.14, 0.15, 0.17, 1.0
-)
-_FIXED_INK_SECONDARY = NSColor.colorWithCalibratedRed_green_blue_alpha_(
-    0.31, 0.33, 0.36, 1.0
-)
+# 文字与图标用固定浅色，取自共用调色板，不随系统外观变化。
+_FIXED_INK_PRIMARY = theme.tint(theme.PILL_INK)
+_FIXED_INK_SECONDARY = theme.tint(theme.PILL_INK_SECONDARY)
+_PILL_SURFACE = theme.cg(theme.PILL_FILL)
+_PILL_EDGE = theme.cg(theme.PILL_BORDER)
+_PILL_CONFIRM = theme.cg(theme.PILL_CONFIRM_FILL)
+_PILL_CONFIRM_INK = theme.tint(theme.PILL_CONFIRM_INK)
+# 转写等待态：确认键转成哑光底加次级图标，表示暂不可点。
+_PILL_DISABLED = theme.cg(theme.lighten(theme.PILL_FILL, 0.14))
 
 # show/hide 动画
 _EASE_OUT = CAMediaTimingFunction.functionWithName_("easeOut")
@@ -90,7 +96,7 @@ _VISUAL_CARET_SAMPLE_INTERVAL = 0.08
 
 # 录制红点（呼吸脉冲表示录音中）
 _DOT_SIZE = 6.0
-_DOT_RED = (0.95, 0.30, 0.30)
+_DOT_RED = theme.PILL_DOT
 
 # 红点呼吸
 _BREATH_KEY = "breath"
@@ -1062,6 +1068,9 @@ class RecordingOverlay(NSObject):
         panel.setLevel_(AppKit.NSScreenSaverWindowLevel)
         panel.setOpaque_(False)
         panel.setBackgroundColor_(NSColor.clearColor())
+        # 胶囊内部全是固定色，面板也固定深色，避免系统外观把转写进度圈反色。
+        panel.setAppearance_(
+            AppKit.NSAppearance.appearanceNamed_(AppKit.NSAppearanceNameDarkAqua))
         # 阴影由胶囊底板绘制，避免 panel 默认矩形阴影。
         panel.setHasShadow_(False)
         panel.setHidesOnDeactivate_(False)
@@ -1072,17 +1081,17 @@ class RecordingOverlay(NSObject):
             | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary
         )
 
-        # 固定瓷白表面和深色文字，避免 macOS 外观切换时动态系统颜色失去对比。
+        # 固定深色表面和浅色文字，避免 macOS 外观切换时动态系统颜色失去对比。
         background = AppKit.NSView.alloc().initWithFrame_(
             NSMakeRect(0, 0, _WIDTH, _HEIGHT))
         background.setWantsLayer_(True)
         background_layer = background.layer()
-        background_layer.setBackgroundColor_(CGColorCreateGenericRGB(0.969, 0.969, 0.961, 1.0))
+        background_layer.setBackgroundColor_(_PILL_SURFACE)
         background_layer.setCornerRadius_(_HEIGHT / 2.0)
         background_layer.setBorderWidth_(1.0)
-        background_layer.setBorderColor_(CGColorCreateGenericRGB(0.81, 0.82, 0.83, 1.0))
+        background_layer.setBorderColor_(_PILL_EDGE)
         background_layer.setShadowColor_(_LEGIBILITY_SHADOW_CG)
-        background_layer.setShadowOpacity_(0.18)
+        background_layer.setShadowOpacity_(0.35)
         background_layer.setShadowRadius_(24.0)
         background_layer.setShadowOffset_(NSMakeSize(0.0, -10.0))
         background.setAutoresizingMask_(
@@ -1103,10 +1112,10 @@ class RecordingOverlay(NSObject):
         )
         dot.setWantsLayer_(True)
         dot_layer = dot.layer()
-        r, g, b = _DOT_RED
+        r, g, b, _alpha = _DOT_RED
         dot_layer.setBackgroundColor_(CGColorCreateGenericRGB(r, g, b, 1.0))
         dot_layer.setCornerRadius_(_DOT_SIZE / 2.0)
-        # 黑色软阴影：亮背景也可读（呼吸动画作用于 layer opacity，阴影随之协调淡入淡出）
+        # 软阴影：在亮背景上也能看出红点边界（呼吸动画作用于 layer opacity）
         dot_layer.setShadowColor_(_LEGIBILITY_SHADOW_CG)
         dot_layer.setShadowOpacity_(_LEGIBILITY_SHADOW_OPACITY)
         dot_layer.setShadowRadius_(_LEGIBILITY_SHADOW_RADIUS)
@@ -1189,15 +1198,13 @@ class RecordingOverlay(NSObject):
         finish_button = AppKit.NSButton.alloc().initWithFrame_(NSMakeRect(0, 0, 24, 24))
         finish_button.setAttributedTitle_(_makeAttributedString("✓", {
             AppKit.NSFontAttributeName: AppKit.NSFont.systemFontOfSize_weight_(14.0, 0.5),
-            AppKit.NSForegroundColorAttributeName: NSColor.whiteColor(),
+            AppKit.NSForegroundColorAttributeName: _PILL_CONFIRM_INK,
         }))
         finish_button.setBordered_(False)
         finish_button.setButtonType_(AppKit.NSButtonTypeMomentaryPushIn)
         finish_button.setFocusRingType_(AppKit.NSFocusRingTypeNone)
         finish_button.setWantsLayer_(True)
-        finish_button.layer().setBackgroundColor_(
-            CGColorCreateGenericRGB(0.07, 0.07, 0.07, 1.0)
-        )
+        finish_button.layer().setBackgroundColor_(_PILL_CONFIRM)
         finish_button.layer().setCornerRadius_(12.0)
         finish_button.setTarget_(self)
         finish_button.setAction_("finishClicked:")
@@ -1214,9 +1221,7 @@ class RecordingOverlay(NSObject):
             NSMakeRect(0, 0, 24, 24)
         )
         finish_spinner_container.setWantsLayer_(True)
-        finish_spinner_container.layer().setBackgroundColor_(
-            CGColorCreateGenericRGB(0.96, 0.96, 0.96, 1.0)
-        )
+        finish_spinner_container.layer().setBackgroundColor_(_PILL_DISABLED)
         finish_spinner_container.layer().setCornerRadius_(12.0)
         finish_spinner_container.addSubview_(finish_spinner)
         finish_spinner_container.setHidden_(True)
@@ -1246,7 +1251,7 @@ class RecordingOverlay(NSObject):
         self._wave = wave
         self._dot = dot
         self._applyLayout(_WIDTH, _HEIGHT)
-        logger.info("录音浮窗已构建：%sx%s max-width=%s（固定瓷白胶囊）",
+        logger.info("录音浮窗已构建：%sx%s max-width=%s（固定深色胶囊）",
                     _WIDTH, _HEIGHT, _PILL_WIDTH)
 
     @objc.python_method
@@ -1693,20 +1698,16 @@ class RecordingOverlay(NSObject):
 
     @objc.python_method
     def _setFinishButtonProcessing(self, processing):
-        """转写等待态把确认键换成浅底深勾的不可点状态。"""
+        """转写等待态把确认键换成哑光底的不可点状态。"""
         if self._finish_button is None:
             return
         if processing:
-            self._finish_button.layer().setBackgroundColor_(
-                CGColorCreateGenericRGB(0.96, 0.96, 0.96, 1.0)
-            )
+            self._finish_button.layer().setBackgroundColor_(_PILL_DISABLED)
             title_color = _FIXED_INK_SECONDARY
             self._finish_button.setEnabled_(False)
         else:
-            self._finish_button.layer().setBackgroundColor_(
-                CGColorCreateGenericRGB(0.09, 0.09, 0.09, 1.0)
-            )
-            title_color = NSColor.colorWithCalibratedWhite_alpha_(0.98, 1.0)
+            self._finish_button.layer().setBackgroundColor_(_PILL_CONFIRM)
+            title_color = _PILL_CONFIRM_INK
             self._finish_button.setEnabled_(True)
         self._finish_button.setAttributedTitle_(_makeAttributedString("✓", {
             AppKit.NSFontAttributeName: AppKit.NSFont.systemFontOfSize_weight_(14.0, 0.5),
@@ -1816,11 +1817,19 @@ class RecordingOverlay(NSObject):
                 self._panel.animator().setAlphaValue_(1.0)
             return
         p = self._panel
+        home = self._home_frame
+        if motion.preferences().reduce_motion:
+            # 减弱动态效果：不滑动、不淡入，直接就位。
+            p.setAlphaValue_(1.0)
+            p.setFrame_display_(home, False)
+            p.orderFront_(None)
+            self._visible = True
+            return
         p.setAlphaValue_(0.0)
         if self._follow_mouse:
             start_frame = self._mouseFollowFrame()
         else:
-            start_frame = AppKit.NSOffsetRect(self._home_frame, 0, -_SHOW_LIFT)
+            start_frame = AppKit.NSOffsetRect(home, 0, -_SHOW_LIFT)
         p.setFrame_display_(start_frame, False)
         p.orderFront_(None)
         AppKit.NSAnimationContext.beginGrouping()
@@ -1830,7 +1839,7 @@ class RecordingOverlay(NSObject):
         anim = p.animator()
         anim.setAlphaValue_(1.0)
         if not self._follow_mouse:
-            anim.setFrame_display_(self._home_frame, False)
+            anim.setFrame_display_(home, False)
         AppKit.NSAnimationContext.endGrouping()
         self._visible = True
 
@@ -1993,6 +2002,10 @@ class RecordingOverlay(NSObject):
 
         self._animating_out = True
         p = self._panel
+        if motion.preferences().reduce_motion:
+            # 减弱动态效果：不淡出，直接收掉。
+            self._finishHide_(None)
+            return
         AppKit.NSAnimationContext.beginGrouping()
         ctx = AppKit.NSAnimationContext.currentContext()
         ctx.setDuration_(_HIDE_DURATION)
