@@ -23,14 +23,13 @@
   `ui/motion.py` 的偏好为真，直接就位不滑动不淡入。
 - 波形、红点、预览渐隐和 generation 防护都未改动。
 
-### 待验收
+### 验收
 
-2026-12-31 改完时用户屏幕已锁定，**深色胶囊还没有在真实 app 里看过**。下一次唤醒后
-需要：录一段音看录音态（波形、计时、强调色确认键），松键看结果态，再在浅色和深色
-桌面背景下各看一次分离度。验收通过前不要把这一条当成已确认的样式。
+2026-12-31 用户在真实 DEV App 中验收通过，没有提出问题。验收前屏幕锁定，所以这一轮
+没有对应的截图归档；如需回到瓷白，只改 `ui/theme.py` 的 `PILL_*` 五个令牌。
 
 历史瓷白版本（2026-12-17）：底色 `#F7F7F5`、深色文字图标、细灰描边，依据是用户提供的
-截图与 ORCA `DictationPill` 源码。如果需要退回，只改 `ui/theme.py` 的 `PILL_*` 五个令牌。
+截图与 ORCA `DictationPill` 源码。
 
 对应 ORCA 源码：[`DictationPillShell`](https://github.com/stablyai/orca/blob/main/src/renderer/src/components/dictation/DictationPillShell.tsx)、[`DictationIndicator`](https://github.com/stablyai/orca/blob/main/src/renderer/src/components/dictation/DictationIndicator.tsx)、[`DictationGrapes`](https://github.com/stablyai/orca/blob/main/src/renderer/src/components/dictation/DictationGrapes.tsx)。
 
